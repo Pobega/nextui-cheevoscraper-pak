@@ -326,3 +326,123 @@ int http_download_file(HttpClient* client, const char* url, const char* dest_pat
 	unlink(tmp_path);
 	return code;
 }
+
+static void append_escaped_cfg_str(char** buf, size_t* len, size_t* cap, const char* s) {
+	for (const char* p = s; *p; p++) {
+		char c = *p;
+		size_t need = (c == '\\' || c == '"') ? 2 : 1;
+		if (*len + need + 1 > *cap) {
+			size_t next_cap = (*cap == 0) ? 4096 : (*cap * 2);
+			while (next_cap < *len + need + 1) {
+				next_cap *= 2;
+			}
+			char* grown = (char*)realloc(*buf, next_cap);
+			if (!grown) {
+				return;
+			}
+			*buf = grown;
+			*cap = next_cap;
+		}
+		if (c == '\\' || c == '"') {
+			(*buf)[(*len)++] = '\\';
+		}
+		(*buf)[(*len)++] = c;
+		(*buf)[*len] = '\0';
+	}
+}
+
+static void append_raw_str(char** buf, size_t* len, size_t* cap, const char* s) {
+	size_t slen = strlen(s);
+	if (*len + slen + 1 > *cap) {
+		size_t next_cap = (*cap == 0) ? 4096 : (*cap * 2);
+		while (next_cap < *len + slen + 1) {
+			next_cap *= 2;
+		}
+		char* grown = (char*)realloc(*buf, next_cap);
+		if (!grown) {
+			return;
+		}
+		*buf = grown;
+		*cap = next_cap;
+	}
+	memcpy(*buf + *len, s, slen);
+	*len += slen;
+	(*buf)[*len] = '\0';
+}
+
+size_t http_download_batch(const HttpDownloadItem* items, size_t count,
+                           int max_parallel, size_t* out_errors) {
+	if (!items || count == 0) {
+		return 0;
+	}
+	if (max_parallel < 1) {
+		max_parallel = 1;
+	}
+
+	char* cfg = NULL;
+	size_t cfg_len = 0;
+	size_t cfg_cap = 0;
+
+	for (size_t i = 0; i < count; i++) {
+		append_raw_str(&cfg, &cfg_len, &cfg_cap, "url = \"");
+		append_escaped_cfg_str(&cfg, &cfg_len, &cfg_cap, items[i].url);
+		append_raw_str(&cfg, &cfg_len, &cfg_cap, "\"\noutput = \"");
+		append_escaped_cfg_str(&cfg, &cfg_len, &cfg_cap, items[i].dest_path);
+		append_raw_str(&cfg, &cfg_len, &cfg_cap, ".tmp\"\n");
+	}
+	if (!cfg) {
+		if (out_errors) {
+			*out_errors += count;
+		}
+		return 0;
+	}
+
+	char max_par_buf[16];
+	snprintf(max_par_buf, sizeof(max_par_buf), "%d", max_parallel);
+
+	char* argv[] = {
+		"curl",
+		"--silent",
+		"--show-error",
+		"--fail",
+		"--location",
+		(char*)curl_tls_flag(),
+		"--parallel",
+		"--parallel-immediate",
+		"--parallel-max", max_par_buf,
+		"--connect-timeout", HTTP_CONNECT_TIMEOUT_ARG,
+		"--max-time", HTTP_MAX_TIME_ARG,
+		"-A", HTTP_USER_AGENT,
+		"--config", "-",
+		NULL
+	};
+
+	char* out = NULL;
+	size_t out_len = 0;
+	(void)exec_curl(argv, cfg, &out, &out_len);
+	free(out);
+	free(cfg);
+
+	size_t ok_count = 0;
+	for (size_t i = 0; i < count; i++) {
+		char tmp_path[1024];
+		int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", items[i].dest_path);
+		if (n < 0 || (size_t)n >= sizeof(tmp_path)) {
+			if (out_errors) {
+				(*out_errors)++;
+			}
+			continue;
+		}
+		struct stat st;
+		if (stat(tmp_path, &st) == 0 && st.st_size > 0 &&
+		    rename(tmp_path, items[i].dest_path) == 0) {
+			ok_count++;
+		} else {
+			unlink(tmp_path);
+			if (out_errors) {
+				(*out_errors)++;
+			}
+		}
+	}
+	return ok_count;
+}

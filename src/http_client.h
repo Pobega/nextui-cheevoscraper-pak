@@ -35,4 +35,18 @@ bool http_post_form(HttpClient* client, const char* url, const char* post_data, 
  */
 int http_download_file(HttpClient* client, const char* url, const char* dest_path);
 
+typedef struct {
+	const char* url;
+	const char* dest_path;
+} HttpDownloadItem;
+
+/**
+ * Download multiple URLs in parallel via curl --parallel --config -.
+ * Does not apply the API rate-limit delay (intended for static CDN assets).
+ * Writes to <dest_path>.tmp and renames non-empty files on success.
+ * Returns the number of successfully downloaded files.
+ */
+size_t http_download_batch(const HttpDownloadItem* items, size_t count,
+                           int max_parallel, size_t* out_errors);
+
 #endif

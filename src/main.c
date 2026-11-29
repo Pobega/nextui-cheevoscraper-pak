@@ -755,31 +755,6 @@ static void cache_startsession(const SyncOptions* opts, HttpClient* http,
 	http_response_free(&http_resp);
 }
 
-static void download_badge_variant(const SyncOptions* opts, HttpClient* http,
-                                   const char* badge_name, bool locked, RunStats* stats) {
-	char dest[CACHE_MAX_PATH];
-	cache_badge_path(opts->userdata_dir, badge_name, locked, dest, sizeof(dest));
-
-	if (!opts->force && cache_file_exists_nonempty(dest)) {
-		return;
-	}
-	if (opts->dry_run) {
-		printf("[dry-run] Would download badge %s%s.png\n", badge_name, locked ? "_lock" : "");
-		return;
-	}
-
-	char url[512];
-	snprintf(url, sizeof(url), "%s%s%s.png",
-	         RA_BADGE_BASE_URL, badge_name, locked ? "_lock" : "");
-	int code = http_download_file(http, url, dest);
-	if (code == HTTP_STATUS_OK) {
-		stats->badges_downloaded++;
-	} else {
-		fprintf(stderr, "Warning: failed to download badge %s (HTTP %d)\n", url, code);
-		stats->errors++;
-	}
-}
-
 static bool has_suffix(const char* name, const char* suffix) {
 	size_t nlen = strlen(name);
 	size_t slen = strlen(suffix);
@@ -845,19 +820,76 @@ static int print_status(const SyncOptions* opts) {
 	return 0;
 }
 
+#define BADGE_BATCH_SIZE 24
+#define BADGE_MAX_PARALLEL 6
+
+typedef struct {
+	char* url;
+	char* dest_path;
+} BadgeQueueItem;
+
+static bool badge_queue_push(BadgeQueueItem** arr, size_t* count, size_t* cap,
+                             const char* url, const char* dest_path) {
+	if (*count == *cap) {
+		size_t next_cap = *cap ? (*cap * 2) : 32;
+		BadgeQueueItem* grown = (BadgeQueueItem*)realloc(*arr, next_cap * sizeof(BadgeQueueItem));
+		if (!grown) {
+			return false;
+		}
+		*arr = grown;
+		*cap = next_cap;
+	}
+	(*arr)[*count].url = strdup(url);
+	(*arr)[*count].dest_path = strdup(dest_path);
+	if (!(*arr)[*count].url || !(*arr)[*count].dest_path) {
+		free((*arr)[*count].url);
+		free((*arr)[*count].dest_path);
+		return false;
+	}
+	(*count)++;
+	return true;
+}
+
+static void queue_badge_variant(const SyncOptions* opts, const char* badge_name, bool locked,
+                                BadgeQueueItem** arr, size_t* count, size_t* cap) {
+	char dest_path[CACHE_MAX_PATH];
+	cache_badge_path(opts->userdata_dir, badge_name, locked, dest_path, sizeof(dest_path));
+
+	if (!opts->force && cache_file_exists_nonempty(dest_path)) {
+		return;
+	}
+
+	char url[512];
+	if (locked) {
+		snprintf(url, sizeof(url), "%s%s_lock.png", RA_BADGE_BASE_URL, badge_name);
+	} else {
+		snprintf(url, sizeof(url), "%s%s.png", RA_BADGE_BASE_URL, badge_name);
+	}
+
+	if (opts->dry_run) {
+		printf("[dry-run] Would download badge %s -> %s\n", url, dest_path);
+		return;
+	}
+
+	(void)badge_queue_push(arr, count, cap, url, dest_path);
+}
+
 static bool cache_game_badges(const SyncOptions* opts, HttpClient* http,
                               const rc_api_fetch_game_sets_response_t* sets,
                               StringSet* seen_badges, RunStats* stats,
                               CancelInput* cancel) {
+	(void)http;
 	if (opts->badge_mode == BADGE_MODE_NONE) {
 		return true;
 	}
+
+	BadgeQueueItem* queue = NULL;
+	size_t count = 0;
+	size_t cap = 0;
+
 	for (uint32_t s = 0; s < sets->num_sets; s++) {
 		const rc_api_achievement_set_definition_t* set = &sets->sets[s];
 		for (uint32_t a = 0; a < set->num_achievements; a++) {
-			if (cancel && cancel_input_poll(cancel)) {
-				return false;
-			}
 			const char* badge = set->achievements[a].badge_name;
 			if (!badge || !*badge) {
 				continue;
@@ -865,16 +897,39 @@ static bool cache_game_badges(const SyncOptions* opts, HttpClient* http,
 			if (!string_set_insert(seen_badges, badge)) {
 				continue;
 			}
-			download_badge_variant(opts, http, badge, false, stats);
-			if (cancel && cancel_input_poll(cancel)) {
-				return false;
-			}
+			queue_badge_variant(opts, badge, false, &queue, &count, &cap);
 			if (opts->badge_mode == BADGE_MODE_ALL) {
-				download_badge_variant(opts, http, badge, true, stats);
+				queue_badge_variant(opts, badge, true, &queue, &count, &cap);
 			}
 		}
 	}
-	return true;
+
+	bool ok = true;
+	for (size_t offset = 0; offset < count; offset += BADGE_BATCH_SIZE) {
+		if (cancel && cancel_input_poll(cancel)) {
+			ok = false;
+			break;
+		}
+		size_t batch_len = count - offset;
+		if (batch_len > BADGE_BATCH_SIZE) {
+			batch_len = BADGE_BATCH_SIZE;
+		}
+		HttpDownloadItem batch[BADGE_BATCH_SIZE];
+		for (size_t j = 0; j < batch_len; j++) {
+			batch[j].url = queue[offset + j].url;
+			batch[j].dest_path = queue[offset + j].dest_path;
+		}
+		size_t batch_errs = 0;
+		stats->badges_downloaded += http_download_batch(batch, batch_len, BADGE_MAX_PARALLEL, &batch_errs);
+		stats->errors += batch_errs;
+	}
+
+	for (size_t i = 0; i < count; i++) {
+		free(queue[i].url);
+		free(queue[i].dest_path);
+	}
+	free(queue);
+	return ok;
 }
 
 typedef struct {
