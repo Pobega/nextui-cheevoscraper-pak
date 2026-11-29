@@ -769,41 +769,30 @@ static bool has_suffix(const char* name, const char* suffix) {
 	return nlen > slen && strcmp(name + nlen - slen, suffix) == 0;
 }
 
-static void count_ra_dir(const char* dir_path, size_t* out_games, size_t* out_badges) {
+static size_t count_dir_matching(const char* dir_path, const char* prefix, const char* suffix) {
 	DIR* dir = opendir(dir_path);
 	if (!dir) {
-		return;
+		return 0;
 	}
 
+	size_t prefix_len = prefix ? strlen(prefix) : 0;
+	size_t count = 0;
 	struct dirent* ent;
 	while ((ent = readdir(dir)) != NULL) {
 		if (ent->d_name[0] == '.') {
 			continue;
 		}
-
-		char full_path[CACHE_MAX_PATH];
-		if (snprintf(full_path, sizeof(full_path), "%s/%s", dir_path, ent->d_name) >= (int)sizeof(full_path)) {
+		if (prefix_len > 0 && strncmp(ent->d_name, prefix, prefix_len) != 0) {
 			continue;
 		}
-
-		struct stat st;
-		if (stat(full_path, &st) != 0) {
+		if (suffix && !has_suffix(ent->d_name, suffix)) {
 			continue;
 		}
-
-		if (S_ISDIR(st.st_mode)) {
-			count_ra_dir(full_path, out_games, out_badges);
-		} else if (S_ISREG(st.st_mode)) {
-			if (strncmp(ent->d_name, "achievementsets_", 16) == 0 &&
-			    has_suffix(ent->d_name, ".bin")) {
-				(*out_games)++;
-			} else if (has_suffix(ent->d_name, ".png")) {
-				(*out_badges)++;
-			}
-		}
+		count++;
 	}
 
 	closedir(dir);
+	return count;
 }
 
 static int print_status(const SyncOptions* opts) {
@@ -815,11 +804,15 @@ static int print_status(const SyncOptions* opts) {
 		return 2;
 	}
 
-	char ra_dir[CACHE_MAX_PATH];
+	char cache_dir[CACHE_MAX_PATH];
+	char badges_dir[CACHE_MAX_PATH];
 	size_t games = 0;
 	size_t badges = 0;
-	if (snprintf(ra_dir, sizeof(ra_dir), "%s/.ra", opts->userdata_dir) < (int)sizeof(ra_dir)) {
-		count_ra_dir(ra_dir, &games, &badges);
+	if (snprintf(cache_dir, sizeof(cache_dir), "%s/.ra/offline/cache", opts->userdata_dir) < (int)sizeof(cache_dir)) {
+		games = count_dir_matching(cache_dir, "achievementsets_", ".bin");
+	}
+	if (snprintf(badges_dir, sizeof(badges_dir), "%s/.ra/badges", opts->userdata_dir) < (int)sizeof(badges_dir)) {
+		badges = count_dir_matching(badges_dir, NULL, ".png");
 	}
 
 	char display_name[SETTINGS_STR_MAX];

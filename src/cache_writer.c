@@ -395,33 +395,49 @@ static void scan_cache_bin_dir(const char* cache_dir, CacheClassifyGameFn classi
 	closedir(dir);
 }
 
+#define BADGE_STAT_SAMPLE_LIMIT 64
+
 static void scan_badges_dir(const char* badges_dir, CacheStats* out) {
 	DIR* dir = opendir(badges_dir);
 	if (!dir) {
 		return;
 	}
 
+	/*
+	 * Calling stat() on tens of thousands of files in a flat exFAT directory
+	 * triggers O(N^2) lookups. Count all PNGs via readdir() and sample at most
+	 * BADGE_STAT_SAMPLE_LIMIT files to estimate total badge size when large.
+	 */
+	size_t sampled = 0;
+	uint64_t sampled_bytes = 0;
 	struct dirent* ent;
 	while ((ent = readdir(dir)) != NULL) {
 		if (ent->d_name[0] == '.' || !str_ends_with(ent->d_name, ".png")) {
 			continue;
 		}
 
-		char full_path[CACHE_MAX_PATH];
-		if (snprintf(full_path, sizeof(full_path), "%s/%s", badges_dir, ent->d_name) >= (int)sizeof(full_path)) {
-			continue;
-		}
-
-		struct stat st;
-		if (stat(full_path, &st) != 0 || !S_ISREG(st.st_mode)) {
-			continue;
-		}
-
 		out->cached_badges++;
-		out->total_bytes += (uint64_t)st.st_size;
+		if (sampled < BADGE_STAT_SAMPLE_LIMIT) {
+			char full_path[CACHE_MAX_PATH];
+			if (snprintf(full_path, sizeof(full_path), "%s/%s", badges_dir, ent->d_name) < (int)sizeof(full_path)) {
+				struct stat st;
+				if (stat(full_path, &st) == 0 && S_ISREG(st.st_mode)) {
+					sampled_bytes += (uint64_t)st.st_size;
+					sampled++;
+				}
+			}
+		}
 	}
 
 	closedir(dir);
+
+	if (sampled > 0) {
+		if (out->cached_badges <= sampled) {
+			out->total_bytes += sampled_bytes;
+		} else {
+			out->total_bytes += (sampled_bytes * (uint64_t)out->cached_badges) / (uint64_t)sampled;
+		}
+	}
 }
 
 void cache_collect_stats(const char* userdata_dir, CacheClassifyGameFn classify_game, CacheStats* out) {

@@ -467,7 +467,17 @@ func main() {
 	defer gaba.Close()
 
 	bin := findRaCacheBin()
-	statusLine, rc, _ := runRaCacheCapture(bin, "--status")
+	type statusResult struct {
+		line string
+		rc   int
+	}
+	st, _ := gaba.ProcessMessage("Loading CheevoScraper...", gaba.ProcessMessageOptions{
+		ShowThemeBackground: true,
+	}, func() (statusResult, error) {
+		line, rc, _ := runRaCacheCapture(bin, "--status")
+		return statusResult{line: line, rc: rc}, nil
+	})
+	statusLine, rc := st.line, st.rc
 	if rc == 2 {
 		if statusLine == "" {
 			statusLine = "Not logged in (configure RA in NextUI Settings)"
