@@ -1776,7 +1776,6 @@ static void print_usage(const char* prog) {
 	       "  --list-games-json <dir>       Print minui-list JSON for ROMs in <dir>\n"
 	       "  --clear-unrecognized          Remove cached achievementsets for unrecognized games\n"
 	       "  --cache-info                  Print detailed cache statistics\n"
-	       "  --parse-settings-json <path>  Parse minui-list settings JSON and print BADGES/SKIP_DISC\n"
 	       "  --system <dir>                Limit sync to a single ROM folder under --roms\n"
 	       "  --sync-json <path>            Sync only games with selected=1 in <path> (requires --system)\n"
 	       "  --badges <all|unlocked|none>  Which achievement badges to download (default: all)\n"

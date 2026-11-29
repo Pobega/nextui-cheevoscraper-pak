@@ -161,14 +161,15 @@ host: rcheevos libchdr
 
 TEST_BIN := $(BUILD_DIR)/host/test_unit
 
-test: rcheevos
+test: rcheevos go-toolchain
 	$(MAKE) $(BUILD_DIR)/host/librcheevos.a TARGET_PLATFORM=host TARGET_CC=gcc TARGET_AR=ar
 	@mkdir -p $(dir $(TEST_BIN))
 	gcc -O2 -std=gnu99 -Wall -Wextra -Werror -DCACHE_WRITER_NO_CRYPTO \
 		-I$(RCHEEVOS_INCDIR) -I$(CURDIR)/src \
-		$(CURDIR)/tests/test_unit.c $(CURDIR)/src/cache_writer.c \
+		$(CURDIR)/tests/test_unit.c $(CURDIR)/src/cache_writer.c $(CURDIR)/src/http_client.c \
 		$(BUILD_DIR)/host/librcheevos.a -lm -lpthread -o $(TEST_BIN)
 	$(TEST_BIN)
+	cd $(CURDIR)/ui && GOCACHE=$(GO_CACHE) GOMODCACHE=$(GO_MODCACHE) $(GO_BIN) test -race -v ./runner
 
 go-toolchain: $(GO_BIN)
 
@@ -225,13 +226,11 @@ build-$(1): rcheevos libchdr go-toolchain sdl2-gfx
 			export GOCACHE=/workspace/build/gocache && \
 			export GOMODCACHE=/workspace/build/gomodcache && \
 			export PKG_CONFIG_PATH="/workspace/build/$(1)/pkgconfig:/opt/aarch64-nextui-linux-gnu/aarch64-nextui-linux-gnu/libc/usr/lib/pkgconfig" && \
-			/workspace/build/go/bin/go get github.com/BrandonKowalski/gabagool/v2@main && \
-			/workspace/build/go/bin/go mod tidy && \
 			CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
 			CC=/opt/aarch64-nextui-linux-gnu/bin/aarch64-nextui-linux-gnu-gcc \
 			CGO_CFLAGS="-I/opt/aarch64-nextui-linux-gnu/aarch64-nextui-linux-gnu/libc/usr/include/SDL2 -I/workspace/build/sdl2_gfx" \
 			CGO_LDFLAGS="-L/workspace/build/$(1)/sdl2_gfx -lSDL2_gfx -lm" \
-			/workspace/build/go/bin/go build -trimpath -ldflags="-s -w" -o /workspace/build/bin/$(1)/cheevoscraper-ui . && \
+			/workspace/build/go/bin/go build -mod=readonly -trimpath -ldflags="-s -w" -o /workspace/build/bin/$(1)/cheevoscraper-ui . && \
 			chmod 0755 /workspace/build/bin/$(1)/cheevoscraper-ui \
 		'
 endef

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "../src/cache_writer.h"
+#include "../src/http_client.h"
 #include "../src/ra_consoles.h"
 #include "../src/sync_opts.h"
 
@@ -418,6 +419,61 @@ static void test_ra_format_display_name(void) {
 	ASSERT_EQ_STR("", buf);
 }
 
+static void test_ra_is_safe_badge_name(void) {
+	ASSERT_TRUE(ra_is_safe_badge_name("00234"));
+	ASSERT_TRUE(ra_is_safe_badge_name("12345_lock"));
+	ASSERT_TRUE(ra_is_safe_badge_name("badge-99"));
+
+	ASSERT_TRUE(!ra_is_safe_badge_name(NULL));
+	ASSERT_TRUE(!ra_is_safe_badge_name(""));
+	ASSERT_TRUE(!ra_is_safe_badge_name("../outside"));
+	ASSERT_TRUE(!ra_is_safe_badge_name("a/b"));
+	ASSERT_TRUE(!ra_is_safe_badge_name("a\\b"));
+	ASSERT_TRUE(!ra_is_safe_badge_name("123\nurl = evil"));
+	ASSERT_TRUE(!ra_is_safe_badge_name("123\r456"));
+	ASSERT_TRUE(!ra_is_safe_badge_name("badge.png"));
+}
+
+static void test_http_cfg_escaping(void) {
+	char* buf = NULL;
+	size_t len = 0;
+	size_t cap = 0;
+
+	ASSERT_TRUE(http_append_escaped_cfg_str(&buf, &len, &cap, "https://example.com/a\"b\\c"));
+	ASSERT_EQ_STR("https://example.com/a\\\"b\\\\c", buf);
+
+	ASSERT_TRUE(!http_append_escaped_cfg_str(&buf, &len, &cap, "bad\nline"));
+	ASSERT_TRUE(!http_append_escaped_cfg_str(&buf, &len, &cap, "bad\rline"));
+	ASSERT_TRUE(!http_append_escaped_cfg_str(&buf, &len, &cap, NULL));
+	free(buf);
+}
+
+static void test_http_parse_batch_result_line(void) {
+	size_t idx = 99;
+	int http_code = -1;
+	int exit_code = -1;
+
+	ASSERT_TRUE(http_parse_batch_result_line("0\t200\t0", &idx, &http_code, &exit_code));
+	ASSERT_EQ_INT(0, (int)idx);
+	ASSERT_EQ_INT(200, http_code);
+	ASSERT_EQ_INT(0, exit_code);
+
+	ASSERT_TRUE(http_parse_batch_result_line("5\t200\t18\r", &idx, &http_code, &exit_code));
+	ASSERT_EQ_INT(5, (int)idx);
+	ASSERT_EQ_INT(200, http_code);
+	ASSERT_EQ_INT(18, exit_code);
+
+	ASSERT_TRUE(http_parse_batch_result_line("12\t429\t22", &idx, &http_code, &exit_code));
+	ASSERT_EQ_INT(12, (int)idx);
+	ASSERT_EQ_INT(429, http_code);
+	ASSERT_EQ_INT(22, exit_code);
+
+	ASSERT_TRUE(!http_parse_batch_result_line("", &idx, &http_code, &exit_code));
+	ASSERT_TRUE(!http_parse_batch_result_line("bad\tline", &idx, &http_code, &exit_code));
+	ASSERT_TRUE(!http_parse_batch_result_line("0\t200\t0\textra", &idx, &http_code, &exit_code));
+	ASSERT_TRUE(!http_parse_batch_result_line(NULL, &idx, &http_code, &exit_code));
+}
+
 int main(void) {
 	test_ra_extract_emu_tag();
 	test_ra_get_console_id();
@@ -429,6 +485,9 @@ int main(void) {
 	test_ra_is_disc_console();
 	test_parse_badge_mode();
 	test_ra_format_display_name();
+	test_ra_is_safe_badge_name();
+	test_http_cfg_escaping();
+	test_http_parse_batch_result_line();
 
 	if (g_tests_failed > 0) {
 		fprintf(stderr, "%d/%d assertions failed\n", g_tests_failed, g_tests_run);
