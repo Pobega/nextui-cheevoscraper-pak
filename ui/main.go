@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -11,8 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
+	"cheevoscraper-ui/runner"
 	gaba "github.com/BrandonKowalski/gabagool/v2/pkg/gabagool"
 	"github.com/BrandonKowalski/gabagool/v2/pkg/gabagool/constants"
 	uatomic "go.uber.org/atomic"
@@ -127,27 +126,14 @@ func confirmAction(msg string) bool {
 }
 
 func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...string) bool {
-	args := []string{"--badges", cfg.Badges}
+	args := []string{"--badges", cfg.Badges, "--progress"}
 	if cfg.SkipDisc {
 		args = append(args, "--skip-disc-systems")
 	}
 	args = append(args, extraArgs...)
 
-	fifoPath := filepath.Join(os.TempDir(), fmt.Sprintf("cheevoscraper-%d.fifo", os.Getpid()))
-	_ = os.Remove(fifoPath)
-	if err := syscall.Mkfifo(fifoPath, 0o600); err == nil {
-		args = append(args, "--fifo", fifoPath)
-		defer os.Remove(fifoPath)
-	} else {
-		fifoPath = ""
-	}
-
 	progress := uatomic.NewFloat64(0)
-	cmd := exec.Command(bin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var outBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &outBuf
+	syncRunner := runner.NewSyncRunner()
 
 	summary, err := gaba.ProcessMessage(title, gaba.ProcessMessageOptions{
 		ShowThemeBackground: true,
@@ -159,81 +145,14 @@ func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...s
 			{ButtonName: "B", HelpText: "Cancel"},
 		},
 	}, func() (string, error) {
-		if startErr := cmd.Start(); startErr != nil {
-			return "", startErr
-		}
-
-		doneReader := make(chan struct{})
-		if fifoPath != "" {
-			go func() {
-				defer close(doneReader)
-				f, openErr := os.Open(fifoPath)
-				if openErr != nil {
-					return
-				}
-				defer f.Close()
-				scanner := bufio.NewScanner(f)
-				for scanner.Scan() {
-					line := scanner.Text()
-					if strings.HasPrefix(line, "PROGRESS:") {
-						if pct, convErr := strconv.Atoi(strings.TrimPrefix(line, "PROGRESS:")); convErr == nil {
-							if pct < 0 {
-								pct = 0
-							} else if pct > 100 {
-								pct = 100
-							}
-							progress.Store(float64(pct) / 100.0)
-						}
-					}
-				}
-			}()
-		} else {
-			close(doneReader)
-		}
-
-		waitErr := cmd.Wait()
-		if fifoPath != "" {
-			if wf, wErr := os.OpenFile(fifoPath, os.O_WRONLY|syscall.O_NONBLOCK, 0); wErr == nil {
-				_ = wf.Close()
-			}
-		}
-		<-doneReader
-		progress.Store(1.0)
-
-		output := outBuf.String()
-		if output != "" {
-			fmt.Fprintln(os.Stderr, output)
-		}
-		for _, line := range strings.Split(output, "\n") {
-			if strings.HasPrefix(line, "SUMMARY:") {
-				return strings.TrimSpace(strings.TrimPrefix(line, "SUMMARY:")), nil
-			}
-		}
-		if waitErr != nil {
-			lastLine := ""
-			for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-				if t := strings.TrimSpace(line); t != "" {
-					lastLine = t
-				}
-			}
-			if lastLine != "" {
-				return "", fmt.Errorf("%s", lastLine)
-			}
-			return "", fmt.Errorf("sync failed: %v", waitErr)
-		}
-		return "Sync complete", nil
+		return syncRunner.Run(bin, args, func(p float64) {
+			progress.Store(p)
+		}, os.Stderr)
 	})
 
-	if gaba.IsCancelled(err) {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			if fifoPath != "" {
-				if wf, wErr := os.OpenFile(fifoPath, os.O_WRONLY|syscall.O_NONBLOCK, 0); wErr == nil {
-					_ = wf.Close()
-				}
-			}
-			_ = cmd.Wait()
-		}
+	if gaba.IsCancelled(err) || errors.Is(err, runner.ErrCancelled) {
+		syncRunner.Cancel()
+		<-syncRunner.Done()
 		showMessage("Sync cancelled.", "OK")
 		return true
 	}

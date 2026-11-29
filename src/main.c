@@ -45,6 +45,7 @@ typedef struct {
 	bool dry_run;
 	bool force;
 	bool refresh_sessions;
+	bool emit_progress;
 } SyncOptions;
 
 typedef struct {
@@ -154,6 +155,9 @@ static void ui_status(const SyncOptions* opts, int progress, const char* fmt, ..
 	va_end(args);
 
 	printf("%s\n", msg);
+	if (opts->emit_progress && progress >= 0) {
+		printf("PROGRESS:%d\n", progress);
+	}
 	fflush(stdout);
 
 	if (opts->fifo_path) {
@@ -1789,6 +1793,7 @@ static void print_usage(const char* prog) {
 	       "  --dry-run                     Scan and hash only; do not write cache or hit network\n"
 	       "  --force                       Re-hash ROMs and re-fetch existing cache files\n"
 	       "  --refresh-sessions            Re-fetch startsession cache files for all matched games\n"
+	       "  --progress                    Emit PROGRESS:<0-100> lines to stdout\n"
 	       "  --help                        Show this help message\n",
 	       prog, DEFAULT_USERDATA_PATH, DEFAULT_ROMS_PATH, HTTP_DEFAULT_DELAY_MS);
 }
@@ -1819,6 +1824,7 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 	opts->dry_run = false;
 	opts->force = false;
 	opts->refresh_sessions = false;
+	opts->emit_progress = false;
 	*status_mode = false;
 	*list_systems_mode = false;
 	*clear_unrecognized_mode = false;
@@ -1869,6 +1875,8 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 			opts->force = true;
 		} else if (strcmp(argv[i], "--refresh-sessions") == 0) {
 			opts->refresh_sessions = true;
+		} else if (strcmp(argv[i], "--progress") == 0) {
+			opts->emit_progress = true;
 		} else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
 			print_usage(argv[0]);
 			exit(0);
