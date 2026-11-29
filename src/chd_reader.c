@@ -112,6 +112,9 @@ static int parse_chd_tracks(chd_file* chd, chd_track_info_t* tracks, int* num_tr
             }
         }
         
+        if (metadata_size >= sizeof(metadata)) {
+            metadata_size = sizeof(metadata) - 1;
+        }
         metadata[metadata_size] = '\0';
         
         // Parse the metadata string
@@ -122,12 +125,12 @@ static int parse_chd_tracks(chd_file* chd, chd_track_info_t* tracks, int* num_tr
         char pgsub_str[32] = {0};
         
         // Full format 2: "TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d PREGAP:%d PGTYPE:%s PGSUB:%s POSTGAP:%d"
-        int parsed = sscanf(metadata, "TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d PREGAP:%d PGTYPE:%s PGSUB:%s POSTGAP:%d",
+        int parsed = sscanf(metadata, "TRACK:%d TYPE:%31s SUBTYPE:%31s FRAMES:%d PREGAP:%d PGTYPE:%31s PGSUB:%31s POSTGAP:%d",
                            &track_num, type_str, subtype_str, &frames, &pregap, pgtype_str, pgsub_str, &postgap);
         
         if (parsed < 4) {
             // Try format 1 (no pregap info)
-            parsed = sscanf(metadata, "TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d",
+            parsed = sscanf(metadata, "TRACK:%d TYPE:%31s SUBTYPE:%31s FRAMES:%d",
                            &track_num, type_str, subtype_str, &frames);
             pregap = 0;
         }
@@ -310,6 +313,11 @@ void* chd_open_track_iterator(const char* path, uint32_t track, const void* iter
     // Check unit bytes if available, otherwise assume CD_FRAME_SIZE
     handle->frame_size = header->unitbytes ? header->unitbytes : CD_FRAME_SIZE;
     handle->frames_per_hunk = handle->hunk_bytes / handle->frame_size;
+    if (handle->hunk_bytes == 0 || handle->frames_per_hunk <= 0) {
+        chd_close(chd);
+        free(handle);
+        return NULL;
+    }
     
     // Allocate hunk buffer
     handle->hunk_buffer = (uint8_t*)malloc(handle->hunk_bytes);

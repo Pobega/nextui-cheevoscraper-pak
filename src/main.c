@@ -14,6 +14,7 @@
 #include <rc_api_runtime.h>
 #include <rc_api_user.h>
 #include <rc_error.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -495,21 +496,24 @@ static void hash_set_add(HashSet* set, const char* hash, const char* sample_name
 	if (set->count == set->capacity) {
 		size_t new_cap = set->capacity ? set->capacity * 2 : INITIAL_LIST_CAP;
 		char (*new_hashes)[ROM_HASH_LEN] = realloc(set->hashes, new_cap * sizeof(*new_hashes));
-		char** new_names = realloc(set->sample_names, new_cap * sizeof(*new_names));
-		if (!new_hashes || !new_names) {
-			free(new_hashes ? new_hashes : set->hashes);
-			free(new_names ? new_names : set->sample_names);
-			set->hashes = NULL;
-			set->sample_names = NULL;
+		if (!new_hashes) {
 			return;
 		}
 		set->hashes = new_hashes;
+		char** new_names = realloc(set->sample_names, new_cap * sizeof(*new_names));
+		if (!new_names) {
+			return;
+		}
 		set->sample_names = new_names;
 		set->capacity = new_cap;
 	}
 
+	char* dup = strdup(sample_name ? sample_name : "");
+	if (!dup) {
+		return;
+	}
 	snprintf(set->hashes[set->count], ROM_HASH_LEN, "%s", hash);
-	set->sample_names[set->count] = strdup(sample_name);
+	set->sample_names[set->count] = dup;
 	set->count++;
 }
 
@@ -1255,10 +1259,18 @@ static bool json_parse_string(const char** p, char** out) {
 				return false;
 			}
 		} else {
-			if (!json_append_utf8(&buf, &len, &cap, c)) {
-				free(buf);
-				return false;
+			if (len + 2 > cap) {
+				size_t new_cap = (cap == 0) ? 256 : (cap * 2);
+				char* grown = realloc(buf, new_cap);
+				if (!grown) {
+					free(buf);
+					return false;
+				}
+				buf = grown;
+				cap = new_cap;
 			}
+			buf[len++] = (char)c;
+			buf[len] = '\0';
 		}
 	}
 
@@ -1590,39 +1602,6 @@ static bool parse_selected_games_json(const char* json_path, SelectedIndices* ou
 	return parse_minui_list_json(json_path, "games", on_game_json_item, out_sel);
 }
 
-typedef struct {
-	const char* badges;
-	int skip_disc;
-} ParsedSettings;
-
-static void on_settings_json_item(const char* name, long selected, void* ctx) {
-	ParsedSettings* s = (ParsedSettings*)ctx;
-	if (strcmp(name, "Download Badges") == 0) {
-		if (selected == 1) {
-			s->badges = "unlocked";
-		} else if (selected == 2) {
-			s->badges = "none";
-		} else {
-			s->badges = "all";
-		}
-	} else if (strcmp(name, "Skip Disc Systems") == 0) {
-		s->skip_disc = (selected == 1) ? 1 : 0;
-	}
-}
-
-static int parse_settings_json_cmd(const char* json_path) {
-	ParsedSettings parsed = {
-		.badges = "all",
-		.skip_disc = 0
-	};
-	if (!parse_minui_list_json(json_path, "settings", on_settings_json_item, &parsed)) {
-		fprintf(stderr, "Error: failed to parse settings JSON from %s\n", json_path);
-		return 1;
-	}
-	printf("BADGES=%s\nSKIP_DISC=%d\n", parsed.badges, parsed.skip_disc);
-	return 0;
-}
-
 static bool collect_roms_from_json(const SyncOptions* opts, RomList* list, bool* out_empty) {
 	*out_empty = false;
 
@@ -1817,7 +1796,7 @@ static void print_usage(const char* prog) {
 
 static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mode,
                        bool* list_systems_mode, bool* clear_unrecognized_mode,
-                       bool* cache_info_mode, const char** parse_settings_path,
+                       bool* cache_info_mode,
                        char* list_games_buf, size_t list_games_sz,
                        char* system_buf, size_t system_sz,
                        char* default_roms_buf, size_t roms_buf_sz) {
@@ -1846,7 +1825,6 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 	*list_systems_mode = false;
 	*clear_unrecognized_mode = false;
 	*cache_info_mode = false;
-	*parse_settings_path = NULL;
 	list_games_buf[0] = '\0';
 	system_buf[0] = '\0';
 
@@ -1859,8 +1837,6 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 			*clear_unrecognized_mode = true;
 		} else if (strcmp(argv[i], "--cache-info") == 0) {
 			*cache_info_mode = true;
-		} else if (strcmp(argv[i], "--parse-settings-json") == 0 && i + 1 < argc) {
-			*parse_settings_path = argv[++i];
 		} else if (strcmp(argv[i], "--list-games-json") == 0 && i + 1 < argc) {
 			normalize_folder_arg(argv[++i], list_games_buf, list_games_sz);
 		} else if (strcmp(argv[i], "--system") == 0 && i + 1 < argc) {
@@ -2191,6 +2167,8 @@ static bool run_sync(const SyncOptions* opts, RunStats* out_stats) {
 }
 
 int main(int argc, char** argv) {
+	signal(SIGPIPE, SIG_IGN);
+
 	char default_roms_buf[CACHE_MAX_PATH];
 	char list_games_buf[CACHE_MAX_PATH];
 	char system_buf[CACHE_MAX_PATH];
@@ -2199,9 +2177,8 @@ int main(int argc, char** argv) {
 	bool list_systems_mode = false;
 	bool clear_unrecognized_mode = false;
 	bool cache_info_mode = false;
-	const char* parse_settings_path = NULL;
 	if (!parse_args(argc, argv, &opts, &status_mode, &list_systems_mode,
-	                &clear_unrecognized_mode, &cache_info_mode, &parse_settings_path,
+	                &clear_unrecognized_mode, &cache_info_mode,
 	                list_games_buf, sizeof(list_games_buf),
 	                system_buf, sizeof(system_buf),
 	                default_roms_buf, sizeof(default_roms_buf))) {
@@ -2222,9 +2199,6 @@ int main(int argc, char** argv) {
 	}
 	if (cache_info_mode) {
 		return print_cache_info(&opts);
-	}
-	if (parse_settings_path) {
-		return parse_settings_json_cmd(parse_settings_path);
 	}
 
 	RunStats stats;
