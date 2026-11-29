@@ -412,10 +412,10 @@ static bool resolve_system_folder(const char* roms_dir, const char* folder_name,
 		return false;
 	}
 
-	char emu_tag[64];
-	ra_extract_emu_tag(folder_name, emu_tag, sizeof(emu_tag));
-	int console_id = ra_get_console_id(emu_tag);
+	int console_id = ra_get_console_id_for_folder(folder_name);
 	if (console_id == RC_CONSOLE_UNKNOWN) {
+		char emu_tag[64];
+		ra_extract_emu_tag(folder_name, emu_tag, sizeof(emu_tag));
 		fprintf(stderr, "Error: unsupported console tag '%s' for folder '%s'\n", emu_tag, folder_name);
 		return false;
 	}
@@ -464,9 +464,7 @@ static bool collect_roms(const char* roms_dir, const char* system_folder, bool s
 			continue;
 		}
 
-		char emu_tag[64];
-		ra_extract_emu_tag(ent->d_name, emu_tag, sizeof(emu_tag));
-		int console_id = ra_get_console_id(emu_tag);
+		int console_id = ra_get_console_id_for_folder(ent->d_name);
 		if (console_id == RC_CONSOLE_UNKNOWN) {
 			continue;
 		}
@@ -1017,15 +1015,15 @@ static int list_systems(const SyncOptions* opts) {
 			continue;
 		}
 
-		char emu_tag[64];
-		ra_extract_emu_tag(ent->d_name, emu_tag, sizeof(emu_tag));
-		int console_id = ra_get_console_id(emu_tag);
+		int console_id = ra_get_console_id_for_folder(ent->d_name);
 		if (console_id == RC_CONSOLE_UNKNOWN) {
 			continue;
 		}
 		if (opts->skip_disc_systems && ra_is_disc_console(console_id)) {
 			continue;
 		}
+		char emu_tag[64];
+		ra_extract_emu_tag(ent->d_name, emu_tag, sizeof(emu_tag));
 
 		size_t rom_count = 0;
 		walk_console_dir(folder_path, ent->d_name, console_id, 0, NULL, &rom_count);

@@ -342,6 +342,13 @@ static bool hash_zip_rom(const char* path, int console_id, char out_hash[ROM_HAS
 	return hashed;
 }
 
+static bool is_cd_extension(const char* ext) {
+	return strcasecmp(ext, ".chd") == 0 ||
+	       strcasecmp(ext, ".cue") == 0 ||
+	       strcasecmp(ext, ".iso") == 0 ||
+	       strcasecmp(ext, ".m3u") == 0;
+}
+
 bool rom_hash_file(const char* path, int console_id, char out_hash[ROM_HASH_LEN]) {
 	out_hash[0] = '\0';
 	if (!path || console_id == RC_CONSOLE_UNKNOWN) {
@@ -350,7 +357,14 @@ bool rom_hash_file(const char* path, int console_id, char out_hash[ROM_HASH_LEN]
 
 	ensure_cdreader_initialized();
 
-	if (strcasecmp(get_extension(path), ".zip") == 0 && console_id != RC_CONSOLE_ARCADE) {
+	const char* ext = get_extension(path);
+	if (console_id == RC_CONSOLE_PC_ENGINE && is_cd_extension(ext)) {
+		console_id = RC_CONSOLE_PC_ENGINE_CD;
+	} else if (console_id == RC_CONSOLE_MEGA_DRIVE && is_cd_extension(ext)) {
+		console_id = RC_CONSOLE_SEGA_CD;
+	}
+
+	if (strcasecmp(ext, ".zip") == 0 && console_id != RC_CONSOLE_ARCADE) {
 		return hash_zip_rom(path, console_id, out_hash);
 	}
 

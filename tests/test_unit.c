@@ -122,16 +122,33 @@ static void test_ra_get_console_id(void) {
 	ASSERT_EQ_INT(RC_CONSOLE_SUPER_NINTENDO, ra_get_console_id("SUPA"));
 	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id("GBA"));
 	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id("MGBA"));
+	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id("armGBA"));
+	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id("ARMGBA"));
+	ASSERT_EQ_INT(RC_CONSOLE_NINTENDO_64, ra_get_console_id("N64"));
+	ASSERT_EQ_INT(RC_CONSOLE_DREAMCAST, ra_get_console_id("DC"));
+	ASSERT_EQ_INT(RC_CONSOLE_SATURN, ra_get_console_id("SATURN"));
+	ASSERT_EQ_INT(RC_CONSOLE_PSP, ra_get_console_id("PSP"));
+	ASSERT_EQ_INT(RC_CONSOLE_WONDERSWAN, ra_get_console_id("WSC"));
+	ASSERT_EQ_INT(RC_CONSOLE_PICO, ra_get_console_id("PICO"));
+	ASSERT_EQ_INT(RC_CONSOLE_NEO_GEO_CD, ra_get_console_id("NEOCD"));
 	ASSERT_EQ_INT(RC_CONSOLE_ARCADE, ra_get_console_id("FBN"));
 	ASSERT_EQ_INT(RC_CONSOLE_PLAYSTATION, ra_get_console_id("PS"));
 	ASSERT_EQ_INT(RC_CONSOLE_PLAYSTATION, ra_get_console_id("PSX"));
 	ASSERT_EQ_INT(RC_CONSOLE_SEGA_CD, ra_get_console_id("SEGACD"));
+	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id("PORTS"));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id("PET"));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id("PLUS4"));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id("PRBOOM"));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id("NONEXISTENT"));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id(""));
 	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id(NULL));
+
+	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id_for_folder("Game Boy Advance (armGBA)"));
+	ASSERT_EQ_INT(RC_CONSOLE_GAMEBOY_ADVANCE, ra_get_console_id_for_folder("Game Boy Advance (FutureCore)"));
+	ASSERT_EQ_INT(RC_CONSOLE_PC_ENGINE_CD, ra_get_console_id_for_folder("PC Engine CD (PCE)"));
+	ASSERT_EQ_INT(RC_CONSOLE_PC_ENGINE, ra_get_console_id_for_folder("PC Engine (PCE)"));
+	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id_for_folder("Ports (PORTS)"));
+	ASSERT_EQ_INT(RC_CONSOLE_UNKNOWN, ra_get_console_id_for_folder("Doom (PRBOOM)"));
 
 	ASSERT_EQ_STR("Unknown", ra_get_console_name(RC_CONSOLE_UNKNOWN));
 	ASSERT_EQ_STR("Super Nintendo Entertainment System", ra_get_console_name(RC_CONSOLE_SUPER_NINTENDO));
