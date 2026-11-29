@@ -70,7 +70,9 @@ APP_SOURCES := \
 	$(CURDIR)/src/cache_writer.c \
 	$(CURDIR)/src/chd_reader.c \
 	$(CURDIR)/src/http_client.c \
-	$(CURDIR)/src/rom_hasher.c
+	$(CURDIR)/src/json_util.c \
+	$(CURDIR)/src/rom_hasher.c \
+	$(CURDIR)/src/sha256.c
 
 TARGET_PLATFORM ?= host
 TARGET_CC ?= gcc
@@ -89,7 +91,7 @@ APP_BIN := $(BUILD_DIR)/bin/$(TARGET_PLATFORM)/ra-cache
 
 RCHEEVOS_CFLAGS := $(TARGET_OPT) -std=gnu99 -I$(RCHEEVOS_INCDIR) -I$(RCHEEVOS_SRCDIR) -DRC_DISABLE_LUA
 APP_CFLAGS := $(TARGET_OPT) -std=gnu99 -Wall -Wextra -Werror -I$(RCHEEVOS_INCDIR) -I$(LIBCHDR_DIR)/include -I$(CURDIR)/src
-APP_LDFLAGS := -L$(LIBCHDR_PREFIX)/lib -lcrypto -lzip -lchdr -lchdr-lzma -lzstd -lz -llz4 -lpthread -lm
+APP_LDFLAGS := -L$(LIBCHDR_PREFIX)/lib -lzip -lchdr -lchdr-lzma -lzstd -lz -llz4 -lpthread -lm
 
 LIBCHDR_CMAKE_ARGS := \
 	-DBUILD_SHARED_LIBS=OFF \
@@ -164,12 +166,13 @@ TEST_BIN := $(BUILD_DIR)/host/test_unit
 test: rcheevos go-toolchain
 	$(MAKE) $(BUILD_DIR)/host/librcheevos.a TARGET_PLATFORM=host TARGET_CC=gcc TARGET_AR=ar
 	@mkdir -p $(dir $(TEST_BIN))
-	gcc -O2 -std=gnu99 -Wall -Wextra -Werror -DCACHE_WRITER_NO_CRYPTO \
+	gcc -O2 -std=gnu99 -Wall -Wextra -Werror -DHTTP_INITIAL_BACKOFF_MS=10 \
 		-I$(RCHEEVOS_INCDIR) -I$(CURDIR)/src \
 		$(CURDIR)/tests/test_unit.c $(CURDIR)/src/cache_writer.c $(CURDIR)/src/http_client.c \
+		$(CURDIR)/src/json_util.c $(CURDIR)/src/sha256.c \
 		$(BUILD_DIR)/host/librcheevos.a -lm -lpthread -o $(TEST_BIN)
 	$(TEST_BIN)
-	cd $(CURDIR)/ui && GOCACHE=$(GO_CACHE) GOMODCACHE=$(GO_MODCACHE) $(GO_BIN) test -race -v ./runner
+	cd $(CURDIR)/ui && GOCACHE=$(GO_CACHE) GOMODCACHE=$(GO_MODCACHE) $(GO_BIN) test -race -count=1 -v ./runner
 
 go-toolchain: $(GO_BIN)
 
