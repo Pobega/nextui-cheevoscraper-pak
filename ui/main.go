@@ -144,6 +144,7 @@ func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...s
 
 	progress := uatomic.NewFloat64(0)
 	cmd := exec.Command(bin, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -225,7 +226,12 @@ func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...s
 
 	if gaba.IsCancelled(err) {
 		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			if fifoPath != "" {
+				if wf, wErr := os.OpenFile(fifoPath, os.O_WRONLY|syscall.O_NONBLOCK, 0); wErr == nil {
+					_ = wf.Close()
+				}
+			}
 			_ = cmd.Wait()
 		}
 		showMessage("Sync cancelled.", "OK")

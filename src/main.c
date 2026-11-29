@@ -845,15 +845,19 @@ static int print_status(const SyncOptions* opts) {
 	return 0;
 }
 
-static void cache_game_badges(const SyncOptions* opts, HttpClient* http,
+static bool cache_game_badges(const SyncOptions* opts, HttpClient* http,
                               const rc_api_fetch_game_sets_response_t* sets,
-                              StringSet* seen_badges, RunStats* stats) {
+                              StringSet* seen_badges, RunStats* stats,
+                              CancelInput* cancel) {
 	if (opts->badge_mode == BADGE_MODE_NONE) {
-		return;
+		return true;
 	}
 	for (uint32_t s = 0; s < sets->num_sets; s++) {
 		const rc_api_achievement_set_definition_t* set = &sets->sets[s];
 		for (uint32_t a = 0; a < set->num_achievements; a++) {
+			if (cancel && cancel_input_poll(cancel)) {
+				return false;
+			}
 			const char* badge = set->achievements[a].badge_name;
 			if (!badge || !*badge) {
 				continue;
@@ -862,11 +866,15 @@ static void cache_game_badges(const SyncOptions* opts, HttpClient* http,
 				continue;
 			}
 			download_badge_variant(opts, http, badge, false, stats);
+			if (cancel && cancel_input_poll(cancel)) {
+				return false;
+			}
 			if (opts->badge_mode == BADGE_MODE_ALL) {
 				download_badge_variant(opts, http, badge, true, stats);
 			}
 		}
 	}
+	return true;
 }
 
 typedef struct {
@@ -2068,7 +2076,9 @@ static bool run_sync(const SyncOptions* opts, RunStats* out_stats) {
 			uint32_t session_gid = sets.session_game_id ? sets.session_game_id : sets.id;
 			cache_startsession(opts, &http, username, settings.token,
 			                   settings.hardcore, session_gid, hash, out_stats);
-			cache_game_badges(opts, &http, &sets, &seen_badges, out_stats);
+			if (!cache_game_badges(opts, &http, &sets, &seen_badges, out_stats, &cancel)) {
+				cancelled = true;
+			}
 		}
 
 		rc_api_destroy_fetch_game_sets_response(&sets);
