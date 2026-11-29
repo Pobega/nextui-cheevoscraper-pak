@@ -855,19 +855,35 @@ static bool badge_queue_push(BadgeQueueItem** arr, size_t* count, size_t* cap,
 }
 
 static void queue_badge_variant(const SyncOptions* opts, const char* badge_name, bool locked,
-                                BadgeQueueItem** arr, size_t* count, size_t* cap) {
+                                BadgeQueueItem** arr, size_t* count, size_t* cap,
+                                RunStats* stats) {
+	if (!ra_is_safe_badge_name(badge_name)) {
+		fprintf(stderr, "Warning: skipping unsafe badge name\n");
+		stats->errors++;
+		return;
+	}
+
 	char dest_path[CACHE_MAX_PATH];
 	cache_badge_path(opts->userdata_dir, badge_name, locked, dest_path, sizeof(dest_path));
+	if (strlen(dest_path) >= CACHE_MAX_PATH - 5) {
+		stats->errors++;
+		return;
+	}
 
 	if (!opts->force && cache_file_exists_nonempty(dest_path)) {
 		return;
 	}
 
 	char url[512];
+	int url_len;
 	if (locked) {
-		snprintf(url, sizeof(url), "%s%s_lock.png", RA_BADGE_BASE_URL, badge_name);
+		url_len = snprintf(url, sizeof(url), "%s%s_lock.png", RA_BADGE_BASE_URL, badge_name);
 	} else {
-		snprintf(url, sizeof(url), "%s%s.png", RA_BADGE_BASE_URL, badge_name);
+		url_len = snprintf(url, sizeof(url), "%s%s.png", RA_BADGE_BASE_URL, badge_name);
+	}
+	if (url_len < 0 || (size_t)url_len >= sizeof(url)) {
+		stats->errors++;
+		return;
 	}
 
 	if (opts->dry_run) {
@@ -875,14 +891,15 @@ static void queue_badge_variant(const SyncOptions* opts, const char* badge_name,
 		return;
 	}
 
-	(void)badge_queue_push(arr, count, cap, url, dest_path);
+	if (!badge_queue_push(arr, count, cap, url, dest_path)) {
+		stats->errors++;
+	}
 }
 
-static bool cache_game_badges(const SyncOptions* opts, HttpClient* http,
+static bool cache_game_badges(const SyncOptions* opts,
                               const rc_api_fetch_game_sets_response_t* sets,
                               StringSet* seen_badges, RunStats* stats,
                               CancelInput* cancel) {
-	(void)http;
 	if (opts->badge_mode == BADGE_MODE_NONE) {
 		return true;
 	}
@@ -901,9 +918,9 @@ static bool cache_game_badges(const SyncOptions* opts, HttpClient* http,
 			if (!string_set_insert(seen_badges, badge)) {
 				continue;
 			}
-			queue_badge_variant(opts, badge, false, &queue, &count, &cap);
+			queue_badge_variant(opts, badge, false, &queue, &count, &cap, stats);
 			if (opts->badge_mode == BADGE_MODE_ALL) {
-				queue_badge_variant(opts, badge, true, &queue, &count, &cap);
+				queue_badge_variant(opts, badge, true, &queue, &count, &cap, stats);
 			}
 		}
 	}
@@ -2139,7 +2156,7 @@ static bool run_sync(const SyncOptions* opts, RunStats* out_stats) {
 			uint32_t session_gid = sets.session_game_id ? sets.session_game_id : sets.id;
 			cache_startsession(opts, &http, username, settings.token,
 			                   settings.hardcore, session_gid, hash, out_stats);
-			if (!cache_game_badges(opts, &http, &sets, &seen_badges, out_stats, &cancel)) {
+			if (!cache_game_badges(opts, &sets, &seen_badges, out_stats, &cancel)) {
 				cancelled = true;
 			}
 		}

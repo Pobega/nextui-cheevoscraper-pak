@@ -1,6 +1,7 @@
 #ifndef SYNC_OPTS_H
 #define SYNC_OPTS_H
 
+#include <ctype.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
@@ -98,6 +99,22 @@ static inline void ra_format_display_name(const char* rel_path, char* out,
 	}
 	memcpy(out, src, len);
 	out[len] = '\0';
+}
+
+/**
+ * Validate a RetroAchievements badge identifier before placing it into a URL,
+ * filesystem path, or curl config. Permits only ASCII alphanumerics, '_', '-'.
+ */
+static inline bool ra_is_safe_badge_name(const char* name) {
+	if (!name || !*name) {
+		return false;
+	}
+	for (const unsigned char* p = (const unsigned char*)name; *p; p++) {
+		if (!(isalnum(*p) || *p == '_' || *p == '-')) {
+			return false;
+		}
+	}
+	return true;
 }
 
 #endif

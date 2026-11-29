@@ -41,9 +41,24 @@ typedef struct {
 } HttpDownloadItem;
 
 /**
+ * Escape a string for inclusion inside a double-quoted curl --config value.
+ * Rejects NULL pointers and CR/LF characters (which could inject new directives).
+ */
+bool http_append_escaped_cfg_str(char** buf, size_t* len, size_t* cap, const char* s);
+
+/**
+ * Parse one line of curl --write-out "%{urlnum}\t%{http_code}\t%{exitcode}\n".
+ * Returns true if all three fields are valid integers.
+ */
+bool http_parse_batch_result_line(const char* line, size_t* out_index,
+                                  int* out_http_code, int* out_exit_code);
+
+/**
  * Download multiple URLs in parallel via curl --parallel --config -.
  * Does not apply the API rate-limit delay (intended for static CDN assets).
- * Writes to <dest_path>.tmp and renames non-empty files on success.
+ * Unlinks stale .tmp files beforehand, verifies per-transfer HTTP 200 and
+ * curl exitcode == 0 before promoting <dest_path>.tmp, and retries HTTP 429
+ * items with exponential backoff.
  * Returns the number of successfully downloaded files.
  */
 size_t http_download_batch(const HttpDownloadItem* items, size_t count,
