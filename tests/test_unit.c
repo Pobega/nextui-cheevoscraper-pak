@@ -990,6 +990,131 @@ static void test_cache_clear_badges(void) {
 	rmdir(tmp_dir);
 }
 
+static int g_inspect_calls = 0;
+
+static CacheGameStatus inspect_signed_game_sets(const char* path) {
+	g_inspect_calls++;
+	char* body = NULL;
+	size_t body_len = 0;
+	if (!cache_read_file(path, &body, &body_len)) {
+		return CACHE_GAME_MISSING_FILE;
+	}
+
+	rc_api_server_response_t srv = {
+		.body = body,
+		.body_length = body_len,
+		.http_status_code = 200
+	};
+	rc_api_fetch_game_sets_response_t sets;
+	int rc = rc_api_process_fetch_game_sets_server_response(&sets, &srv);
+	free(body);
+
+	CacheGameStatus status = CACHE_GAME_MISSING_FILE;
+	if (rc == RC_OK && sets.response.succeeded) {
+		if (sets.id == 0) {
+			status = CACHE_GAME_UNRECOGNIZED;
+		} else {
+			bool has_ach = false;
+			for (uint32_t s = 0; s < sets.num_sets; s++) {
+				if (sets.sets[s].num_achievements > 0) {
+					has_ach = true;
+					break;
+				}
+			}
+			status = has_ach ? CACHE_GAME_HAS_ACHIEVEMENTS : CACHE_GAME_NO_ACHIEVEMENTS;
+		}
+	}
+	rc_api_destroy_fetch_game_sets_response(&sets);
+	return status;
+}
+
+static void test_cache_collect_missing(void) {
+	char tmp_dir[] = "/tmp/ra_missing_test_XXXXXX";
+	ASSERT_TRUE(mkdtemp(tmp_dir) != NULL);
+
+	char cache_dir[256];
+	snprintf(cache_dir, sizeof(cache_dir), "%s/.ra/offline/cache", tmp_dir);
+	ASSERT_TRUE(cache_mkdirs(cache_dir));
+
+	const char* h_has_ach = "11111111111111111111111111111111";
+	const char* h_no_set  = "22222222222222222222222222222222";
+	const char* h_unrec   = "33333333333333333333333333333333";
+	const char* h_missing = "44444444444444444444444444444444";
+
+	const char* json_has_ach =
+		"{\"Success\":true,\"GameId\":228,\"Title\":\"SMW\",\"ConsoleId\":3,"
+		"\"ImageIconUrl\":\"/Images/1.png\",\"Sets\":[{\"AchievementSetId\":1,"
+		"\"GameId\":228,\"Title\":\"SMW\",\"Type\":\"core\",\"ImageIconUrl\":\"/Images/1.png\","
+		"\"Achievements\":[{\"ID\":10,\"Title\":\"Start\",\"Description\":\"Play\","
+		"\"Points\":5,\"MemAddr\":\"0=0\",\"BadgeName\":\"00001\",\"Flags\":3,"
+		"\"Author\":\"dev\",\"Created\":1,\"Modified\":1}],\"Leaderboards\":[]}]}";
+	const char* json_no_set =
+		"{\"Success\":true,\"GameId\":999,\"Title\":\"Empty Game\",\"ConsoleId\":3,"
+		"\"ImageIconUrl\":\"/Images/1.png\",\"Sets\":[]}";
+	const char* json_unrec =
+		"{\"Success\":true,\"GameId\":0,\"Title\":\"\",\"ConsoleId\":0,"
+		"\"ImageIconUrl\":\"/Images/0.png\",\"Sets\":[]}";
+
+	char p_has[512], p_noset[512], p_unrec[512];
+	cache_achievementsets_path(tmp_dir, h_has_ach, p_has, sizeof(p_has));
+	cache_achievementsets_path(tmp_dir, h_no_set, p_noset, sizeof(p_noset));
+	cache_achievementsets_path(tmp_dir, h_unrec, p_unrec, sizeof(p_unrec));
+
+	ASSERT_TRUE(cache_write_file(p_has, json_has_ach, strlen(json_has_ach)));
+	ASSERT_TRUE(cache_write_file(p_noset, json_no_set, strlen(json_no_set)));
+	ASSERT_TRUE(cache_write_file(p_unrec, json_unrec, strlen(json_unrec)));
+
+	char index_path[CACHE_MAX_PATH];
+	cache_index_path(tmp_dir, index_path, sizeof(index_path));
+	ScraperIndex idx;
+	scraper_index_init(&idx);
+	ASSERT_TRUE(scraper_index_upsert(&idx, "SFC/Super Mario World.sfc", RC_CONSOLE_SUPER_NINTENDO, 1, 10, h_has_ach));
+	ASSERT_TRUE(scraper_index_upsert(&idx, "PS/Torneko.chd", RC_CONSOLE_PLAYSTATION, 2, 20, h_no_set));
+	ASSERT_TRUE(scraper_index_upsert(&idx, "GBA/Hack B.gba", RC_CONSOLE_GAMEBOY_ADVANCE, 3, 30, h_unrec));
+	/* Duplicate hash tests deduplicated file inspection. */
+	ASSERT_TRUE(scraper_index_upsert(&idx, "GBA/Hack A.gba", RC_CONSOLE_GAMEBOY_ADVANCE, 4, 30, h_unrec));
+	ASSERT_TRUE(scraper_index_upsert(&idx, "GBA/Unsynced.gba", RC_CONSOLE_GAMEBOY_ADVANCE, 5, 40, h_missing));
+	ASSERT_TRUE(scraper_index_save(&idx, index_path));
+	scraper_index_free(&idx);
+
+	g_inspect_calls = 0;
+	MissingGameList missing;
+	ASSERT_TRUE(cache_collect_missing(tmp_dir, inspect_signed_game_sets, &missing));
+
+	/* 4 unique hashes inspected (not 5). */
+	ASSERT_EQ_INT(4, g_inspect_calls);
+	/* 4 missing ROMs (SMW excluded), sorted by system then filename. */
+	ASSERT_EQ_INT(4, (int)missing.count);
+	ASSERT_EQ_STR("GBA", missing.items[0].system_folder);
+	ASSERT_EQ_STR("Hack A.gba", missing.items[0].filename);
+	ASSERT_EQ_INT(CACHE_GAME_UNRECOGNIZED, missing.items[0].status);
+
+	ASSERT_EQ_STR("GBA", missing.items[1].system_folder);
+	ASSERT_EQ_STR("Hack B.gba", missing.items[1].filename);
+	ASSERT_EQ_INT(CACHE_GAME_UNRECOGNIZED, missing.items[1].status);
+
+	ASSERT_EQ_STR("GBA", missing.items[2].system_folder);
+	ASSERT_EQ_STR("Unsynced.gba", missing.items[2].filename);
+	ASSERT_EQ_INT(CACHE_GAME_MISSING_FILE, missing.items[2].status);
+
+	ASSERT_EQ_STR("PS", missing.items[3].system_folder);
+	ASSERT_EQ_STR("Torneko.chd", missing.items[3].filename);
+	ASSERT_EQ_INT(CACHE_GAME_NO_ACHIEVEMENTS, missing.items[3].status);
+
+	missing_game_list_free(&missing);
+	unlink(p_has);
+	unlink(p_noset);
+	unlink(p_unrec);
+	unlink(index_path);
+	rmdir(cache_dir);
+	char offline_dir[256], ra_dir[256];
+	snprintf(offline_dir, sizeof(offline_dir), "%s/.ra/offline", tmp_dir);
+	snprintf(ra_dir, sizeof(ra_dir), "%s/.ra", tmp_dir);
+	rmdir(offline_dir);
+	rmdir(ra_dir);
+	rmdir(tmp_dir);
+}
+
 int main(void) {
 	test_ra_extract_emu_tag();
 	test_ra_get_console_id();
@@ -1000,6 +1125,7 @@ int main(void) {
 	test_cache_format_size();
 	test_cache_collect_stats();
 	test_cache_clear_badges();
+	test_cache_collect_missing();
 	test_ra_is_disc_console();
 	test_parse_badge_mode();
 	test_ra_format_display_name();

@@ -1206,11 +1206,11 @@ static bool collect_roms_from_json(const SyncOptions* opts, RomList* list, bool*
 	return true;
 }
 
-static int classify_achievementsets_file(const char* path) {
+static CacheGameStatus inspect_achievementsets_file(const char* path) {
 	char* body = NULL;
 	size_t body_len = 0;
 	if (!cache_read_file(path, &body, &body_len)) {
-		return -1;
+		return CACHE_GAME_MISSING_FILE;
 	}
 
 	rc_api_server_response_t srv = {
@@ -1222,12 +1222,65 @@ static int classify_achievementsets_file(const char* path) {
 	int rc = rc_api_process_fetch_game_sets_server_response(&sets, &srv);
 	free(body);
 
-	int result = -1;
+	CacheGameStatus status = CACHE_GAME_MISSING_FILE;
 	if (rc == RC_OK && sets.response.succeeded) {
-		result = (sets.id != 0) ? 1 : 0;
+		if (sets.id == 0) {
+			status = CACHE_GAME_UNRECOGNIZED;
+		} else {
+			bool has_achievements = false;
+			for (uint32_t s = 0; s < sets.num_sets; s++) {
+				if (sets.sets[s].num_achievements > 0) {
+					has_achievements = true;
+					break;
+				}
+			}
+			status = has_achievements ? CACHE_GAME_HAS_ACHIEVEMENTS : CACHE_GAME_NO_ACHIEVEMENTS;
+		}
 	}
 	rc_api_destroy_fetch_game_sets_response(&sets);
-	return result;
+	return status;
+}
+
+static int classify_achievementsets_file(const char* path) {
+	CacheGameStatus st = inspect_achievementsets_file(path);
+	if (st == CACHE_GAME_MISSING_FILE) {
+		return -1;
+	}
+	return (st == CACHE_GAME_UNRECOGNIZED) ? 0 : 1;
+}
+
+static const char* missing_status_label(CacheGameStatus st) {
+	switch (st) {
+		case CACHE_GAME_UNRECOGNIZED:    return "Unrecognized";
+		case CACHE_GAME_NO_ACHIEVEMENTS: return "No Set";
+		default:                         return "Not Cached";
+	}
+}
+
+static int list_missing_games(const SyncOptions* opts) {
+	MissingGameList missing;
+	if (!cache_collect_missing(opts->userdata_dir, inspect_achievementsets_file, &missing)) {
+		fprintf(stderr, "Error: failed to inspect cached games\n");
+		return 1;
+	}
+
+	for (size_t i = 0; i < missing.count; i++) {
+		const MissingGameEntry* e = &missing.items[i];
+		char display[128];
+		ra_format_display_name(e->filename, display, sizeof(display), 64);
+		if (!display[0]) {
+			copy_str_bounded(display, sizeof(display), e->filename);
+		}
+		printf("%s\t%s\t%s\t%s\t%s\n",
+		       e->system_folder,
+		       display,
+		       missing_status_label(e->status),
+		       e->filename,
+		       e->hash);
+	}
+
+	missing_game_list_free(&missing);
+	return 0;
 }
 
 static int clear_unrecognized_cache(const char* userdata_dir) {
@@ -1337,6 +1390,7 @@ static void print_usage(const char* prog) {
 	       "  --list-games-json <dir>       Print minui-list JSON for ROMs in <dir>\n"
 	       "  --clear-unrecognized          Remove cached achievementsets for unrecognized games\n"
 	       "  --clear-badges <all|locked>   Remove cached badge PNGs (all or locked-only)\n"
+	       "  --list-missing                List indexed ROMs without achievements\n"
 	       "  --cache-info                  Print detailed cache statistics\n"
 	       "  --system <dir>                Limit sync to a single ROM folder under --roms\n"
 	       "  --sync-json <path>            Sync only games with selected=1 in <path> (requires --system)\n"
@@ -1363,7 +1417,8 @@ typedef enum {
 
 static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mode,
                        bool* list_systems_mode, bool* clear_unrecognized_mode,
-                       ClearBadgesMode* clear_badges_mode, bool* cache_info_mode,
+                       ClearBadgesMode* clear_badges_mode, bool* list_missing_mode,
+                       bool* cache_info_mode,
                        char* list_games_buf, size_t list_games_sz,
                        char* system_buf, size_t system_sz,
                        char* default_roms_buf, size_t roms_buf_sz) {
@@ -1392,6 +1447,7 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 	*list_systems_mode = false;
 	*clear_unrecognized_mode = false;
 	*clear_badges_mode = CLEAR_BADGES_NONE;
+	*list_missing_mode = false;
 	*cache_info_mode = false;
 	list_games_buf[0] = '\0';
 	system_buf[0] = '\0';
@@ -1403,6 +1459,8 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 			*list_systems_mode = true;
 		} else if (strcmp(argv[i], "--clear-unrecognized") == 0) {
 			*clear_unrecognized_mode = true;
+		} else if (strcmp(argv[i], "--list-missing") == 0) {
+			*list_missing_mode = true;
 		} else if (strcmp(argv[i], "--clear-badges") == 0 && i + 1 < argc) {
 			const char* val = argv[++i];
 			if (strcmp(val, "all") == 0) {
@@ -1773,9 +1831,11 @@ int main(int argc, char** argv) {
 	bool list_systems_mode = false;
 	bool clear_unrecognized_mode = false;
 	ClearBadgesMode clear_badges_mode = CLEAR_BADGES_NONE;
+	bool list_missing_mode = false;
 	bool cache_info_mode = false;
 	if (!parse_args(argc, argv, &opts, &status_mode, &list_systems_mode,
-	                &clear_unrecognized_mode, &clear_badges_mode, &cache_info_mode,
+	                &clear_unrecognized_mode, &clear_badges_mode, &list_missing_mode,
+	                &cache_info_mode,
 	                list_games_buf, sizeof(list_games_buf),
 	                system_buf, sizeof(system_buf),
 	                default_roms_buf, sizeof(default_roms_buf))) {
@@ -1809,6 +1869,9 @@ int main(int argc, char** argv) {
 		}
 		fflush(stdout);
 		return 0;
+	}
+	if (list_missing_mode) {
+		return list_missing_games(&opts);
 	}
 	if (cache_info_mode) {
 		return print_cache_info(&opts);

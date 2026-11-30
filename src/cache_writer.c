@@ -563,3 +563,148 @@ size_t cache_clear_badges_ex(const char* userdata_dir, bool locked_only,
 size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
 	return cache_clear_badges_ex(userdata_dir, locked_only, NULL, NULL);
 }
+
+typedef struct {
+	char hash[CACHE_HASH_LEN];
+	CacheGameStatus status;
+} HashStatusEntry;
+
+typedef struct {
+	HashStatusEntry* items;
+	size_t count;
+	size_t capacity;
+} HashStatusCache;
+
+static bool hash_status_find(const HashStatusCache* cache, const char* hash, CacheGameStatus* out) {
+	for (size_t i = 0; i < cache->count; i++) {
+		if (strcmp(cache->items[i].hash, hash) == 0) {
+			*out = cache->items[i].status;
+			return true;
+		}
+	}
+	return false;
+}
+
+static void hash_status_put(HashStatusCache* cache, const char* hash, CacheGameStatus status) {
+	if (cache->count == cache->capacity) {
+		size_t next_cap = cache->capacity ? (cache->capacity * 2) : INDEX_INITIAL_CAP;
+		HashStatusEntry* grown = (HashStatusEntry*)realloc(cache->items, next_cap * sizeof(HashStatusEntry));
+		if (!grown) {
+			return;
+		}
+		cache->items = grown;
+		cache->capacity = next_cap;
+	}
+	snprintf(cache->items[cache->count].hash, sizeof(cache->items[0].hash), "%s", hash);
+	cache->items[cache->count].status = status;
+	cache->count++;
+}
+
+static bool missing_list_push(MissingGameList* list, const char* rel_path,
+                              const char* hash, CacheGameStatus status) {
+	if (list->count == list->capacity) {
+		size_t next_cap = list->capacity ? (list->capacity * 2) : INDEX_INITIAL_CAP;
+		MissingGameEntry* grown = (MissingGameEntry*)realloc(list->items, next_cap * sizeof(MissingGameEntry));
+		if (!grown) {
+			return false;
+		}
+		list->items = grown;
+		list->capacity = next_cap;
+	}
+
+	const char* slash = strchr(rel_path, '/');
+	char* sys_copy = NULL;
+	char* file_copy = NULL;
+	if (slash) {
+		size_t sys_len = (size_t)(slash - rel_path);
+		sys_copy = (char*)malloc(sys_len + 1);
+		if (sys_copy) {
+			memcpy(sys_copy, rel_path, sys_len);
+			sys_copy[sys_len] = '\0';
+		}
+		file_copy = strdup(slash + 1);
+	} else {
+		sys_copy = strdup("(Root)");
+		file_copy = strdup(rel_path);
+	}
+
+	if (!sys_copy || !file_copy) {
+		free(sys_copy);
+		free(file_copy);
+		return false;
+	}
+
+	MissingGameEntry* e = &list->items[list->count++];
+	e->system_folder = sys_copy;
+	e->filename = file_copy;
+	snprintf(e->hash, sizeof(e->hash), "%s", hash);
+	e->status = status;
+	return true;
+}
+
+static int compare_missing_entries(const void* a, const void* b) {
+	const MissingGameEntry* ea = (const MissingGameEntry*)a;
+	const MissingGameEntry* eb = (const MissingGameEntry*)b;
+	int cmp = strcmp(ea->system_folder, eb->system_folder);
+	if (cmp != 0) {
+		return cmp;
+	}
+	return strcmp(ea->filename, eb->filename);
+}
+
+void missing_game_list_free(MissingGameList* list) {
+	if (!list) {
+		return;
+	}
+	for (size_t i = 0; i < list->count; i++) {
+		free(list->items[i].system_folder);
+		free(list->items[i].filename);
+	}
+	free(list->items);
+	memset(list, 0, sizeof(*list));
+}
+
+bool cache_collect_missing(const char* userdata_dir, CacheInspectGameFn inspect_fn, MissingGameList* out) {
+	if (!userdata_dir || !*userdata_dir || !inspect_fn || !out) {
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+
+	char index_path[CACHE_MAX_PATH];
+	cache_index_path(userdata_dir, index_path, sizeof(index_path));
+
+	ScraperIndex idx;
+	scraper_index_init(&idx);
+	if (!scraper_index_load(&idx, index_path)) {
+		scraper_index_free(&idx);
+		return true;
+	}
+
+	HashStatusCache seen = {0};
+	for (size_t i = 0; i < idx.count; i++) {
+		const ScraperIndexEntry* entry = &idx.entries[i];
+		CacheGameStatus status = CACHE_GAME_MISSING_FILE;
+		if (!hash_status_find(&seen, entry->hash, &status)) {
+			char ach_path[CACHE_MAX_PATH];
+			cache_achievementsets_path(userdata_dir, entry->hash, ach_path, sizeof(ach_path));
+			status = inspect_fn(ach_path);
+			hash_status_put(&seen, entry->hash, status);
+		}
+		if (status != CACHE_GAME_HAS_ACHIEVEMENTS) {
+			if (!missing_list_push(out, entry->rel_path, entry->hash, status)) {
+				free(seen.items);
+				scraper_index_free(&idx);
+				missing_game_list_free(out);
+				return false;
+			}
+		}
+	}
+
+	free(seen.items);
+	scraper_index_free(&idx);
+
+	if (out->count > 1) {
+		qsort(out->items, out->count, sizeof(MissingGameEntry), compare_missing_entries);
+	}
+	return true;
+}

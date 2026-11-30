@@ -357,10 +357,145 @@ func systemMenu(bin string, cfg AppConfig) bool {
 	}
 }
 
+type MissingGameEntry struct {
+	System   string
+	Display  string
+	Reason   string
+	Filename string
+	Hash     string
+}
+
+func parseMissingGames(out string) []MissingGameEntry {
+	var entries []MissingGameEntry
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 5 {
+			continue
+		}
+		entries = append(entries, MissingGameEntry{
+			System:   parts[0],
+			Display:  parts[1],
+			Reason:   parts[2],
+			Filename: parts[3],
+			Hash:     parts[4],
+		})
+	}
+	return entries
+}
+
+func missingReasonDetail(reason string) string {
+	switch reason {
+	case "Unrecognized":
+		return "Unrecognized ROM hash (not in RetroAchievements)"
+	case "No Set":
+		return "Recognized on RetroAchievements, no achievement set yet"
+	default:
+		return "Not cached yet (unknown hash or not synced)"
+	}
+}
+
+func showMissingGameList(title string, entries []MissingGameEntry) {
+	items := make([]gaba.MenuItem, len(entries))
+	for i, e := range entries {
+		items[i] = gaba.MenuItem{
+			Text: fmt.Sprintf("%s [%s]", e.Display, e.Reason),
+		}
+	}
+
+	selIdx := 0
+	for {
+		opts := gaba.DefaultListOptions(title, items)
+		opts.UseSmallTitle = true
+		opts.SelectedIndex = selIdx
+		opts.FooterHelpItems = []gaba.FooterHelpItem{
+			{ButtonName: "A", HelpText: "Details"},
+			{ButtonName: "B", HelpText: "Back"},
+		}
+		res, err := gaba.List(opts)
+		if err != nil || gaba.IsCancelled(err) || res == nil || len(res.Selected) == 0 {
+			return
+		}
+		selIdx = res.Selected[0]
+		e := entries[selIdx]
+		detail := fmt.Sprintf("%s\n\nSystem: %s\nStatus: %s\nFile: %s\nHash: %s",
+			e.Display, e.System, missingReasonDetail(e.Reason), e.Filename, e.Hash)
+		showMessage(detail, "OK")
+	}
+}
+
+func viewMissingGames(bin string) {
+	entries, err := gaba.ProcessMessage("Scanning games without achievements...", gaba.ProcessMessageOptions{
+		ShowThemeBackground: true,
+	}, func() ([]MissingGameEntry, error) {
+		out, rc, runErr := runRaCacheCapture(bin, "--list-missing")
+		if runErr != nil || rc != 0 {
+			return nil, fmt.Errorf("failed to inspect cached games (exit %d)", rc)
+		}
+		return parseMissingGames(out), nil
+	})
+	if err != nil {
+		showMessage(fmt.Sprintf("Error: %v", err), "OK")
+		return
+	}
+	if len(entries) == 0 {
+		showMessage("All indexed games have achievements!", "OK")
+		return
+	}
+
+	type sysGroup struct {
+		name    string
+		entries []MissingGameEntry
+	}
+	var groups []sysGroup
+	for _, e := range entries {
+		if len(groups) == 0 || groups[len(groups)-1].name != e.System {
+			groups = append(groups, sysGroup{name: e.System})
+		}
+		groups[len(groups)-1].entries = append(groups[len(groups)-1].entries, e)
+	}
+
+	sysItems := make([]gaba.MenuItem, 0, len(groups)+1)
+	sysItems = append(sysItems, gaba.MenuItem{
+		Text: fmt.Sprintf("All Systems (%d)", len(entries)),
+	})
+	for _, g := range groups {
+		sysItems = append(sysItems, gaba.MenuItem{
+			Text: fmt.Sprintf("%s (%d)", g.name, len(g.entries)),
+		})
+	}
+
+	selIdx := 0
+	for {
+		opts := gaba.DefaultListOptions("Games Without Achievements", sysItems)
+		opts.UseSmallTitle = true
+		opts.SelectedIndex = selIdx
+		opts.FooterHelpItems = []gaba.FooterHelpItem{
+			{ButtonName: "A", HelpText: "View"},
+			{ButtonName: "B", HelpText: "Back"},
+		}
+		res, listErr := gaba.List(opts)
+		if listErr != nil || gaba.IsCancelled(listErr) || res == nil || len(res.Selected) == 0 {
+			return
+		}
+		selIdx = res.Selected[0]
+		if selIdx == 0 {
+			showMissingGameList(fmt.Sprintf("No Achievements (%d)", len(entries)), entries)
+		} else {
+			g := groups[selIdx-1]
+			showMissingGameList(fmt.Sprintf("%s (%d)", g.name, len(g.entries)), g.entries)
+		}
+	}
+}
+
 func cacheToolsMenu(bin string, cfg AppConfig) bool {
 	changed := false
 	for {
 		opts := gaba.DefaultListOptions("Cache Tools", []gaba.MenuItem{
+			{Text: "Games Without Achievements"},
 			{Text: "Force Rebuild Cache"},
 			{Text: "Re-check Unrecognized"},
 			{Text: "Clear Locked Badges"},
@@ -378,12 +513,14 @@ func cacheToolsMenu(bin string, cfg AppConfig) bool {
 		}
 		switch res.Selected[0] {
 		case 0:
+			viewMissingGames(bin)
+		case 1:
 			if confirmAction("Re-hash and re-fetch ALL games?\nThis may take a long time.") {
 				if runSyncWithProgress(bin, cfg, "Rebuilding cache...", "--force") {
 					changed = true
 				}
 			}
-		case 1:
+		case 2:
 			out, _ := gaba.ProcessMessage("Clearing unrecognized entries...", gaba.ProcessMessageOptions{
 				ShowThemeBackground: true,
 			}, func() (string, error) {
@@ -395,19 +532,19 @@ func cacheToolsMenu(bin string, cfg AppConfig) bool {
 				out = "Done."
 			}
 			showMessage(out, "OK")
-		case 2:
+		case 3:
 			if confirmAction("Delete all locked (*_lock.png) badge icons?\nOffline achievements and unlocked icons stay intact.") {
 				if runCommandWithProgress(bin, "Clearing locked badges...", "Badge cleanup cancelled.", "--clear-badges", "locked", "--progress") {
 					changed = true
 				}
 			}
-		case 3:
+		case 4:
 			if confirmAction("Delete ALL cached badge icons?\nOffline achievements will still work without icons.") {
 				if runCommandWithProgress(bin, "Clearing all cached badges...", "Badge cleanup cancelled.", "--clear-badges", "all", "--progress") {
 					changed = true
 				}
 			}
-		case 4:
+		case 5:
 			info, _ := gaba.ProcessMessage("Calculating cache stats...", gaba.ProcessMessageOptions{
 				ShowThemeBackground: true,
 			}, func() (string, error) {

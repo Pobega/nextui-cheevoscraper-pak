@@ -92,6 +92,37 @@ void cache_format_size(uint64_t bytes, char* out, size_t out_size);
 /** Collect cache counts and total size under <userdata_dir>/.ra. */
 void cache_collect_stats(const char* userdata_dir, CacheClassifyGameFn classify_game, CacheStats* out);
 
+typedef enum {
+	CACHE_GAME_MISSING_FILE = 0,
+	CACHE_GAME_UNRECOGNIZED = 1,
+	CACHE_GAME_NO_ACHIEVEMENTS = 2,
+	CACHE_GAME_HAS_ACHIEVEMENTS = 3,
+} CacheGameStatus;
+
+typedef CacheGameStatus (*CacheInspectGameFn)(const char* bin_path);
+
+typedef struct {
+	char* system_folder;
+	char* filename;
+	char hash[CACHE_HASH_LEN];
+	CacheGameStatus status;
+} MissingGameEntry;
+
+typedef struct {
+	MissingGameEntry* items;
+	size_t count;
+	size_t capacity;
+} MissingGameList;
+
+/**
+ * Scan scraper_index.tsv and collect all indexed ROMs that do not have
+ * achievements (unrecognized hash, recognized game with 0 achievements,
+ * or not yet cached), sorted by system folder then filename.
+ */
+bool cache_collect_missing(const char* userdata_dir, CacheInspectGameFn inspect_fn, MissingGameList* out);
+
+void missing_game_list_free(MissingGameList* list);
+
 typedef void (*CacheProgressFn)(size_t done, size_t total, void* ctx);
 
 /**
