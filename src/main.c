@@ -1744,6 +1744,24 @@ static bool run_sync(const SyncOptions* opts, RunStats* out_stats) {
 	return true;
 }
 
+typedef struct {
+	bool emit_progress;
+	int last_pct;
+} ClearBadgesProgressCtx;
+
+static void on_clear_badges_progress(size_t done, size_t total, void* ctx) {
+	ClearBadgesProgressCtx* p = (ClearBadgesProgressCtx*)ctx;
+	if (!p || !p->emit_progress || total == 0) {
+		return;
+	}
+	int pct = (int)((done * 100u) / total);
+	if (pct != p->last_pct) {
+		p->last_pct = pct;
+		printf("PROGRESS:%d\n", pct);
+		fflush(stdout);
+	}
+}
+
 int main(int argc, char** argv) {
 	signal(SIGPIPE, SIG_IGN);
 
@@ -1778,8 +1796,18 @@ int main(int argc, char** argv) {
 	}
 	if (clear_badges_mode != CLEAR_BADGES_NONE) {
 		bool locked_only = (clear_badges_mode == CLEAR_BADGES_LOCKED);
-		size_t removed = cache_clear_badges(opts.userdata_dir, locked_only);
-		printf("Removed %zu %s badge(s).\n", removed, locked_only ? "locked" : "cached");
+		ClearBadgesProgressCtx prog = {
+			.emit_progress = opts.emit_progress,
+			.last_pct = -1,
+		};
+		size_t removed = cache_clear_badges_ex(opts.userdata_dir, locked_only,
+		                                       on_clear_badges_progress, &prog);
+		if (opts.emit_progress) {
+			printf("SUMMARY: Removed %zu %s badge(s).\n", removed, locked_only ? "locked" : "cached");
+		} else {
+			printf("Removed %zu %s badge(s).\n", removed, locked_only ? "locked" : "cached");
+		}
+		fflush(stdout);
 		return 0;
 	}
 	if (cache_info_mode) {

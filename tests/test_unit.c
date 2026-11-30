@@ -913,6 +913,23 @@ static void test_parse_minui_list_json_utf8_checklist(void) {
 	rmdir(tmp_dir);
 }
 
+typedef struct {
+	size_t calls;
+	size_t last_done;
+	size_t last_total;
+	bool monotonic;
+} ClearProgressRec;
+
+static void record_clear_progress(size_t done, size_t total, void* ctx) {
+	ClearProgressRec* rec = (ClearProgressRec*)ctx;
+	if (done < rec->last_done || done > total) {
+		rec->monotonic = false;
+	}
+	rec->calls++;
+	rec->last_done = done;
+	rec->last_total = total;
+}
+
 static void test_cache_clear_badges(void) {
 	char tmp_dir[] = "/tmp/ra_clear_badges_XXXXXX";
 	ASSERT_TRUE(mkdtemp(tmp_dir) != NULL);
@@ -921,31 +938,45 @@ static void test_cache_clear_badges(void) {
 	snprintf(badges_dir, sizeof(badges_dir), "%s/.ra/badges", tmp_dir);
 	ASSERT_TRUE(cache_mkdirs(badges_dir));
 
-	char b1[512], b1_lock[512], b2[512], b2_lock[512], notes[512];
+	char b1[512], b1_lock[512], b2[512], b2_lock_tmp[512], b3_tmp[512], notes[512];
 	snprintf(b1, sizeof(b1), "%s/100.png", badges_dir);
 	snprintf(b1_lock, sizeof(b1_lock), "%s/100_lock.png", badges_dir);
 	snprintf(b2, sizeof(b2), "%s/200.png", badges_dir);
-	snprintf(b2_lock, sizeof(b2_lock), "%s/200_lock.png", badges_dir);
+	snprintf(b2_lock_tmp, sizeof(b2_lock_tmp), "%s/200_lock.png.tmp", badges_dir);
+	snprintf(b3_tmp, sizeof(b3_tmp), "%s/300.png.tmp", badges_dir);
 	snprintf(notes, sizeof(notes), "%s/keep.txt", badges_dir);
 
 	ASSERT_TRUE(write_raw_file(b1, "png", 3));
 	ASSERT_TRUE(write_raw_file(b1_lock, "png", 3));
 	ASSERT_TRUE(write_raw_file(b2, "png", 3));
-	ASSERT_TRUE(write_raw_file(b2_lock, "png", 3));
+	ASSERT_TRUE(write_raw_file(b2_lock_tmp, "tmp", 3));
+	ASSERT_TRUE(write_raw_file(b3_tmp, "tmp", 3));
 	ASSERT_TRUE(write_raw_file(notes, "txt", 3));
 
-	/* Locked-only clear deletes only *_lock.png files. */
-	ASSERT_EQ_INT(2, (int)cache_clear_badges(tmp_dir, true));
+	/* Locked-only clear deletes *_lock.png and *_lock.png.tmp with progress callbacks. */
+	ClearProgressRec rec = { .calls = 0, .last_done = 0, .last_total = 0, .monotonic = true };
+	ASSERT_EQ_INT(2, (int)cache_clear_badges_ex(tmp_dir, true, record_clear_progress, &rec));
+	ASSERT_EQ_INT(2, (int)rec.calls);
+	ASSERT_EQ_INT(2, (int)rec.last_done);
+	ASSERT_EQ_INT(2, (int)rec.last_total);
+	ASSERT_TRUE(rec.monotonic);
 	ASSERT_TRUE(file_exists(b1));
 	ASSERT_TRUE(file_exists(b2));
+	ASSERT_TRUE(file_exists(b3_tmp));
 	ASSERT_TRUE(!file_exists(b1_lock));
-	ASSERT_TRUE(!file_exists(b2_lock));
+	ASSERT_TRUE(!file_exists(b2_lock_tmp));
 	ASSERT_TRUE(file_exists(notes));
 
-	/* Full clear deletes remaining .png files without touching non-PNG files. */
-	ASSERT_EQ_INT(2, (int)cache_clear_badges(tmp_dir, false));
+	/* Full clear deletes remaining .png and .png.tmp files without touching non-badge files. */
+	rec = (ClearProgressRec){ .calls = 0, .last_done = 0, .last_total = 0, .monotonic = true };
+	ASSERT_EQ_INT(3, (int)cache_clear_badges_ex(tmp_dir, false, record_clear_progress, &rec));
+	ASSERT_EQ_INT(3, (int)rec.calls);
+	ASSERT_EQ_INT(3, (int)rec.last_done);
+	ASSERT_EQ_INT(3, (int)rec.last_total);
+	ASSERT_TRUE(rec.monotonic);
 	ASSERT_TRUE(!file_exists(b1));
 	ASSERT_TRUE(!file_exists(b2));
+	ASSERT_TRUE(!file_exists(b3_tmp));
 	ASSERT_TRUE(file_exists(notes));
 
 	/* Clearing again is a safe no-op returning 0. */

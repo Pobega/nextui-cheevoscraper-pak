@@ -125,13 +125,7 @@ func confirmAction(msg string) bool {
 	return res.Confirmed
 }
 
-func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...string) bool {
-	args := []string{"--badges", cfg.Badges, "--progress"}
-	if cfg.SkipDisc {
-		args = append(args, "--skip-disc-systems")
-	}
-	args = append(args, extraArgs...)
-
+func runCommandWithProgress(bin string, title string, cancelMsg string, args ...string) bool {
 	progress := uatomic.NewFloat64(0)
 	syncRunner := runner.NewSyncRunner()
 
@@ -153,7 +147,7 @@ func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...s
 	if gaba.IsCancelled(err) || errors.Is(err, runner.ErrCancelled) {
 		syncRunner.Cancel()
 		<-syncRunner.Done()
-		showMessage("Sync cancelled.", "OK")
+		showMessage(cancelMsg, "OK")
 		return true
 	}
 	if err != nil {
@@ -163,6 +157,15 @@ func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...s
 
 	showMessage(summary, "OK")
 	return true
+}
+
+func runSyncWithProgress(bin string, cfg AppConfig, title string, extraArgs ...string) bool {
+	args := []string{"--badges", cfg.Badges, "--progress"}
+	if cfg.SkipDisc {
+		args = append(args, "--skip-disc-systems")
+	}
+	args = append(args, extraArgs...)
+	return runCommandWithProgress(bin, title, "Sync cancelled.", args...)
 }
 
 func loadSystems(bin string, cfg AppConfig) ([]SystemEntry, error) {
@@ -394,31 +397,15 @@ func cacheToolsMenu(bin string, cfg AppConfig) bool {
 			showMessage(out, "OK")
 		case 2:
 			if confirmAction("Delete all locked (*_lock.png) badge icons?\nOffline achievements and unlocked icons stay intact.") {
-				out, _ := gaba.ProcessMessage("Clearing locked badges...", gaba.ProcessMessageOptions{
-					ShowThemeBackground: true,
-				}, func() (string, error) {
-					s, _, _ := runRaCacheCapture(bin, "--clear-badges", "locked")
-					return s, nil
-				})
-				changed = true
-				if out == "" {
-					out = "Done."
+				if runCommandWithProgress(bin, "Clearing locked badges...", "Badge cleanup cancelled.", "--clear-badges", "locked", "--progress") {
+					changed = true
 				}
-				showMessage(out, "OK")
 			}
 		case 3:
 			if confirmAction("Delete ALL cached badge icons?\nOffline achievements will still work without icons.") {
-				out, _ := gaba.ProcessMessage("Clearing all cached badges...", gaba.ProcessMessageOptions{
-					ShowThemeBackground: true,
-				}, func() (string, error) {
-					s, _, _ := runRaCacheCapture(bin, "--clear-badges", "all")
-					return s, nil
-				})
-				changed = true
-				if out == "" {
-					out = "Done."
+				if runCommandWithProgress(bin, "Clearing all cached badges...", "Badge cleanup cancelled.", "--clear-badges", "all", "--progress") {
+					changed = true
 				}
-				showMessage(out, "OK")
 			}
 		case 4:
 			info, _ := gaba.ProcessMessage("Calculating cache stats...", gaba.ProcessMessageOptions{

@@ -92,11 +92,17 @@ void cache_format_size(uint64_t bytes, char* out, size_t out_size);
 /** Collect cache counts and total size under <userdata_dir>/.ra. */
 void cache_collect_stats(const char* userdata_dir, CacheClassifyGameFn classify_game, CacheStats* out);
 
+typedef void (*CacheProgressFn)(size_t done, size_t total, void* ctx);
+
 /**
- * Delete cached badge PNGs under <userdata_dir>/.ra/badges.
- * When locked_only is true, deletes only *_lock.png files.
+ * Delete cached badge PNGs (and stray .png.tmp files) under <userdata_dir>/.ra/badges
+ * in forward order, optionally reporting progress via on_progress.
+ * When locked_only is true, deletes only *_lock.png and *_lock.png.tmp files.
  * Returns the number of files deleted.
  */
+size_t cache_clear_badges_ex(const char* userdata_dir, bool locked_only,
+                             CacheProgressFn on_progress, void* ctx);
+
 size_t cache_clear_badges(const char* userdata_dir, bool locked_only);
 
 #endif

@@ -490,7 +490,15 @@ void cache_collect_stats(const char* userdata_dir, CacheClassifyGameFn classify_
 
 #define BADGE_CLEAR_INITIAL_CAP 256
 
-size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
+static bool is_clearable_badge_file(const char* name, bool locked_only) {
+	if (locked_only) {
+		return str_ends_with(name, "_lock.png") || str_ends_with(name, "_lock.png.tmp");
+	}
+	return str_ends_with(name, ".png") || str_ends_with(name, ".png.tmp");
+}
+
+size_t cache_clear_badges_ex(const char* userdata_dir, bool locked_only,
+                             CacheProgressFn on_progress, void* ctx) {
 	if (!userdata_dir || !*userdata_dir) {
 		return 0;
 	}
@@ -505,14 +513,13 @@ size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
 		return 0;
 	}
 
-	const char* suffix = locked_only ? "_lock.png" : ".png";
 	char** names = NULL;
 	size_t count = 0;
 	size_t cap = 0;
 
 	struct dirent* ent;
 	while ((ent = readdir(dir)) != NULL) {
-		if (ent->d_name[0] == '.' || !str_ends_with(ent->d_name, suffix)) {
+		if (ent->d_name[0] == '.' || !is_clearable_badge_file(ent->d_name, locked_only)) {
 			continue;
 		}
 		if (count == cap) {
@@ -535,9 +542,12 @@ size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
 	size_t removed = 0;
 	int dir_fd = open(badges_dir, O_RDONLY | O_DIRECTORY);
 	if (dir_fd >= 0) {
-		for (size_t i = count; i-- > 0; ) {
+		for (size_t i = 0; i < count; i++) {
 			if (unlinkat(dir_fd, names[i], 0) == 0) {
 				removed++;
+			}
+			if (on_progress) {
+				on_progress(i + 1, count, ctx);
 			}
 		}
 		close(dir_fd);
@@ -548,4 +558,8 @@ size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
 	}
 	free(names);
 	return removed;
+}
+
+size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
+	return cache_clear_badges_ex(userdata_dir, locked_only, NULL, NULL);
 }
