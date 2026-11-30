@@ -2,7 +2,7 @@
   "name": "CheevoScraper",
   "type": "TOOL",
   "description": "Pre-downloads RetroAchievements cache and badges for offline play on NextUI",
-  "author": "Pobega",
+  "author": "SerPbone",
   "repo_url": "https://github.com/Pobega/nextui-cheevoscraper-pak",
   "release_filename": "CheevoScraper.pak.zip",
   "platforms": [
