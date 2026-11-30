@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -485,4 +486,66 @@ void cache_collect_stats(const char* userdata_dir, CacheClassifyGameFn classify_
 		out->indexed_roms = idx.count;
 	}
 	scraper_index_free(&idx);
+}
+
+#define BADGE_CLEAR_INITIAL_CAP 256
+
+size_t cache_clear_badges(const char* userdata_dir, bool locked_only) {
+	if (!userdata_dir || !*userdata_dir) {
+		return 0;
+	}
+
+	char badges_dir[CACHE_MAX_PATH];
+	if (snprintf(badges_dir, sizeof(badges_dir), "%s/.ra/badges", userdata_dir) >= (int)sizeof(badges_dir)) {
+		return 0;
+	}
+
+	DIR* dir = opendir(badges_dir);
+	if (!dir) {
+		return 0;
+	}
+
+	const char* suffix = locked_only ? "_lock.png" : ".png";
+	char** names = NULL;
+	size_t count = 0;
+	size_t cap = 0;
+
+	struct dirent* ent;
+	while ((ent = readdir(dir)) != NULL) {
+		if (ent->d_name[0] == '.' || !str_ends_with(ent->d_name, suffix)) {
+			continue;
+		}
+		if (count == cap) {
+			size_t next_cap = cap ? (cap * 2) : BADGE_CLEAR_INITIAL_CAP;
+			char** grown = (char**)realloc(names, next_cap * sizeof(char*));
+			if (!grown) {
+				break;
+			}
+			names = grown;
+			cap = next_cap;
+		}
+		char* copy = strdup(ent->d_name);
+		if (!copy) {
+			break;
+		}
+		names[count++] = copy;
+	}
+	closedir(dir);
+
+	size_t removed = 0;
+	int dir_fd = open(badges_dir, O_RDONLY | O_DIRECTORY);
+	if (dir_fd >= 0) {
+		for (size_t i = count; i-- > 0; ) {
+			if (unlinkat(dir_fd, names[i], 0) == 0) {
+				removed++;
+			}
+		}
+		close(dir_fd);
+	}
+
+	for (size_t i = 0; i < count; i++) {
+		free(names[i]);
+	}
+	free(names);
+	return removed;
 }

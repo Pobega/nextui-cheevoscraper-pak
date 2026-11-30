@@ -47,7 +47,7 @@ func settingsFilePath() string {
 }
 
 func loadSettings() AppConfig {
-	cfg := AppConfig{Badges: "all", SkipDisc: false}
+	cfg := AppConfig{Badges: "none", SkipDisc: false}
 	data, err := os.ReadFile(settingsFilePath())
 	if err != nil {
 		return cfg
@@ -360,6 +360,8 @@ func cacheToolsMenu(bin string, cfg AppConfig) bool {
 		opts := gaba.DefaultListOptions("Cache Tools", []gaba.MenuItem{
 			{Text: "Force Rebuild Cache"},
 			{Text: "Re-check Unrecognized"},
+			{Text: "Clear Locked Badges"},
+			{Text: "Clear All Badges"},
 			{Text: "Cache Info"},
 			{Text: "Back"},
 		})
@@ -391,6 +393,34 @@ func cacheToolsMenu(bin string, cfg AppConfig) bool {
 			}
 			showMessage(out, "OK")
 		case 2:
+			if confirmAction("Delete all locked (*_lock.png) badge icons?\nOffline achievements and unlocked icons stay intact.") {
+				out, _ := gaba.ProcessMessage("Clearing locked badges...", gaba.ProcessMessageOptions{
+					ShowThemeBackground: true,
+				}, func() (string, error) {
+					s, _, _ := runRaCacheCapture(bin, "--clear-badges", "locked")
+					return s, nil
+				})
+				changed = true
+				if out == "" {
+					out = "Done."
+				}
+				showMessage(out, "OK")
+			}
+		case 3:
+			if confirmAction("Delete ALL cached badge icons?\nOffline achievements will still work without icons.") {
+				out, _ := gaba.ProcessMessage("Clearing all cached badges...", gaba.ProcessMessageOptions{
+					ShowThemeBackground: true,
+				}, func() (string, error) {
+					s, _, _ := runRaCacheCapture(bin, "--clear-badges", "all")
+					return s, nil
+				})
+				changed = true
+				if out == "" {
+					out = "Done."
+				}
+				showMessage(out, "OK")
+			}
+		case 4:
 			info, _ := gaba.ProcessMessage("Calculating cache stats...", gaba.ProcessMessageOptions{
 				ShowThemeBackground: true,
 			}, func() (string, error) {
@@ -409,7 +439,7 @@ func settingsMenu(cfg AppConfig) AppConfig {
 	switch cfg.Badges {
 	case "unlocked":
 		badgeIdx = 1
-	case "none":
+	case "all":
 		badgeIdx = 2
 	}
 	discIdx := 0
@@ -421,9 +451,9 @@ func settingsMenu(cfg AppConfig) AppConfig {
 		{
 			Item: gaba.MenuItem{Text: "Download Badges"},
 			Options: []gaba.Option{
-				{DisplayName: "All", Value: "all"},
-				{DisplayName: "Unlocked Only", Value: "unlocked"},
 				{DisplayName: "None", Value: "none"},
+				{DisplayName: "Unlocked Only", Value: "unlocked"},
+				{DisplayName: "All", Value: "all"},
 			},
 			SelectedOption: badgeIdx,
 		},

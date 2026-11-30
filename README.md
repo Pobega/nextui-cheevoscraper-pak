@@ -6,8 +6,8 @@ A NextUI Tool Pak that scans your ROM library (including `.zip` and `.chd` disc 
 - **Sync by System**: Pick a console folder and sync uncached games, all games, or hand-pick individual titles via a checklist.
 - **Sync New Games**: Incrementally scan all supported ROM folders using a local hash index (`scraper_index.tsv`).
 - **Refresh Sessions**: Quickly refresh `startsession` unlock states for already-cached games.
-- **Cache Tools**: Force rebuild cache, re-check unrecognized ROMs (`GameID == 0`), and view cache stats/disk usage.
-- **Settings**: Configure badge downloads (`All` / `Unlocked Only` / `None`) and skip disc systems for fast cartridge syncs.
+- **Cache Tools**: Force rebuild cache, re-check unrecognized ROMs (`GameID == 0`), clear locked or all cached badges, and view cache stats/SD card usage.
+- **Settings**: Configure badge downloads (`None` by default to save SD card space / `Unlocked Only` / `All`) and skip disc systems for fast cartridge syncs.
 
 ## Installation
 1. Download `CheevoScraper.pak.zip` from Releases.

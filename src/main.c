@@ -1336,10 +1336,11 @@ static void print_usage(const char* prog) {
 	       "  --list-systems                List supported ROM folders (<folder>\\t<tag>\\t<count>)\n"
 	       "  --list-games-json <dir>       Print minui-list JSON for ROMs in <dir>\n"
 	       "  --clear-unrecognized          Remove cached achievementsets for unrecognized games\n"
+	       "  --clear-badges <all|locked>   Remove cached badge PNGs (all or locked-only)\n"
 	       "  --cache-info                  Print detailed cache statistics\n"
 	       "  --system <dir>                Limit sync to a single ROM folder under --roms\n"
 	       "  --sync-json <path>            Sync only games with selected=1 in <path> (requires --system)\n"
-	       "  --badges <all|unlocked|none>  Which achievement badges to download (default: all)\n"
+	       "  --badges <all|unlocked|none>  Which achievement badges to download (default: none)\n"
 	       "  --skip-disc-systems           Skip disc-based consoles when scanning\n"
 	       "  --userdata <dir>              Shared userdata dir (default: $SHARED_USERDATA_PATH or %s)\n"
 	       "  --roms <dir>                  ROMs root dir (default: $SDCARD_PATH/Roms or %s)\n"
@@ -1354,9 +1355,15 @@ static void print_usage(const char* prog) {
 	       prog, DEFAULT_USERDATA_PATH, DEFAULT_ROMS_PATH, HTTP_DEFAULT_DELAY_MS);
 }
 
+typedef enum {
+	CLEAR_BADGES_NONE = 0,
+	CLEAR_BADGES_ALL,
+	CLEAR_BADGES_LOCKED,
+} ClearBadgesMode;
+
 static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mode,
                        bool* list_systems_mode, bool* clear_unrecognized_mode,
-                       bool* cache_info_mode,
+                       ClearBadgesMode* clear_badges_mode, bool* cache_info_mode,
                        char* list_games_buf, size_t list_games_sz,
                        char* system_buf, size_t system_sz,
                        char* default_roms_buf, size_t roms_buf_sz) {
@@ -1375,7 +1382,7 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 	opts->sync_json_path = NULL;
 	opts->delay_ms = HTTP_DEFAULT_DELAY_MS;
 	opts->limit = 0;
-	opts->badge_mode = BADGE_MODE_ALL;
+	opts->badge_mode = BADGE_MODE_NONE;
 	opts->skip_disc_systems = false;
 	opts->dry_run = false;
 	opts->force = false;
@@ -1384,6 +1391,7 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 	*status_mode = false;
 	*list_systems_mode = false;
 	*clear_unrecognized_mode = false;
+	*clear_badges_mode = CLEAR_BADGES_NONE;
 	*cache_info_mode = false;
 	list_games_buf[0] = '\0';
 	system_buf[0] = '\0';
@@ -1395,6 +1403,16 @@ static bool parse_args(int argc, char** argv, SyncOptions* opts, bool* status_mo
 			*list_systems_mode = true;
 		} else if (strcmp(argv[i], "--clear-unrecognized") == 0) {
 			*clear_unrecognized_mode = true;
+		} else if (strcmp(argv[i], "--clear-badges") == 0 && i + 1 < argc) {
+			const char* val = argv[++i];
+			if (strcmp(val, "all") == 0) {
+				*clear_badges_mode = CLEAR_BADGES_ALL;
+			} else if (strcmp(val, "locked") == 0) {
+				*clear_badges_mode = CLEAR_BADGES_LOCKED;
+			} else {
+				fprintf(stderr, "Invalid --clear-badges mode: %s (expected all|locked)\n", val);
+				return false;
+			}
 		} else if (strcmp(argv[i], "--cache-info") == 0) {
 			*cache_info_mode = true;
 		} else if (strcmp(argv[i], "--list-games-json") == 0 && i + 1 < argc) {
@@ -1736,9 +1754,10 @@ int main(int argc, char** argv) {
 	bool status_mode = false;
 	bool list_systems_mode = false;
 	bool clear_unrecognized_mode = false;
+	ClearBadgesMode clear_badges_mode = CLEAR_BADGES_NONE;
 	bool cache_info_mode = false;
 	if (!parse_args(argc, argv, &opts, &status_mode, &list_systems_mode,
-	                &clear_unrecognized_mode, &cache_info_mode,
+	                &clear_unrecognized_mode, &clear_badges_mode, &cache_info_mode,
 	                list_games_buf, sizeof(list_games_buf),
 	                system_buf, sizeof(system_buf),
 	                default_roms_buf, sizeof(default_roms_buf))) {
@@ -1756,6 +1775,12 @@ int main(int argc, char** argv) {
 	}
 	if (clear_unrecognized_mode) {
 		return clear_unrecognized_cache(opts.userdata_dir);
+	}
+	if (clear_badges_mode != CLEAR_BADGES_NONE) {
+		bool locked_only = (clear_badges_mode == CLEAR_BADGES_LOCKED);
+		size_t removed = cache_clear_badges(opts.userdata_dir, locked_only);
+		printf("Removed %zu %s badge(s).\n", removed, locked_only ? "locked" : "cached");
+		return 0;
 	}
 	if (cache_info_mode) {
 		return print_cache_info(&opts);

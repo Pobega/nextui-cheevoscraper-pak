@@ -913,6 +913,52 @@ static void test_parse_minui_list_json_utf8_checklist(void) {
 	rmdir(tmp_dir);
 }
 
+static void test_cache_clear_badges(void) {
+	char tmp_dir[] = "/tmp/ra_clear_badges_XXXXXX";
+	ASSERT_TRUE(mkdtemp(tmp_dir) != NULL);
+
+	char badges_dir[256];
+	snprintf(badges_dir, sizeof(badges_dir), "%s/.ra/badges", tmp_dir);
+	ASSERT_TRUE(cache_mkdirs(badges_dir));
+
+	char b1[512], b1_lock[512], b2[512], b2_lock[512], notes[512];
+	snprintf(b1, sizeof(b1), "%s/100.png", badges_dir);
+	snprintf(b1_lock, sizeof(b1_lock), "%s/100_lock.png", badges_dir);
+	snprintf(b2, sizeof(b2), "%s/200.png", badges_dir);
+	snprintf(b2_lock, sizeof(b2_lock), "%s/200_lock.png", badges_dir);
+	snprintf(notes, sizeof(notes), "%s/keep.txt", badges_dir);
+
+	ASSERT_TRUE(write_raw_file(b1, "png", 3));
+	ASSERT_TRUE(write_raw_file(b1_lock, "png", 3));
+	ASSERT_TRUE(write_raw_file(b2, "png", 3));
+	ASSERT_TRUE(write_raw_file(b2_lock, "png", 3));
+	ASSERT_TRUE(write_raw_file(notes, "txt", 3));
+
+	/* Locked-only clear deletes only *_lock.png files. */
+	ASSERT_EQ_INT(2, (int)cache_clear_badges(tmp_dir, true));
+	ASSERT_TRUE(file_exists(b1));
+	ASSERT_TRUE(file_exists(b2));
+	ASSERT_TRUE(!file_exists(b1_lock));
+	ASSERT_TRUE(!file_exists(b2_lock));
+	ASSERT_TRUE(file_exists(notes));
+
+	/* Full clear deletes remaining .png files without touching non-PNG files. */
+	ASSERT_EQ_INT(2, (int)cache_clear_badges(tmp_dir, false));
+	ASSERT_TRUE(!file_exists(b1));
+	ASSERT_TRUE(!file_exists(b2));
+	ASSERT_TRUE(file_exists(notes));
+
+	/* Clearing again is a safe no-op returning 0. */
+	ASSERT_EQ_INT(0, (int)cache_clear_badges(tmp_dir, false));
+
+	unlink(notes);
+	rmdir(badges_dir);
+	char ra_dir[256];
+	snprintf(ra_dir, sizeof(ra_dir), "%s/.ra", tmp_dir);
+	rmdir(ra_dir);
+	rmdir(tmp_dir);
+}
+
 int main(void) {
 	test_ra_extract_emu_tag();
 	test_ra_get_console_id();
@@ -922,6 +968,7 @@ int main(void) {
 	test_scraper_index_lifecycle();
 	test_cache_format_size();
 	test_cache_collect_stats();
+	test_cache_clear_badges();
 	test_ra_is_disc_console();
 	test_parse_badge_mode();
 	test_ra_format_display_name();
