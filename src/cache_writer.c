@@ -341,20 +341,33 @@ static bool str_ends_with(const char* name, const char* suffix) {
 	return nlen > slen && strcmp(name + nlen - slen, suffix) == 0;
 }
 
+#define STAT_BLOCK_UNIT_BYTES 512ULL
+
+static uint64_t file_disk_bytes(const struct stat* st) {
+	if (st->st_blocks > 0) {
+		return (uint64_t)st->st_blocks * STAT_BLOCK_UNIT_BYTES;
+	}
+	return (st->st_size > 0) ? (uint64_t)st->st_size : 0;
+}
+
 void cache_format_size(uint64_t bytes, char* out, size_t out_size) {
 	if (!out || out_size == 0) {
 		return;
 	}
 	const uint64_t one_mib = 1024ULL * 1024ULL;
+	const uint64_t one_gib = 1024ULL * one_mib;
 	if (bytes < one_mib) {
 		uint64_t kb = (bytes + 512ULL) / 1024ULL;
 		if (bytes > 0 && kb == 0) {
 			kb = 1;
 		}
 		snprintf(out, out_size, "%llu KB", (unsigned long long)kb);
-	} else {
+	} else if (bytes < one_gib) {
 		double mb = (double)bytes / (double)one_mib;
 		snprintf(out, out_size, "%.1f MB", mb);
+	} else {
+		double gb = (double)bytes / (double)one_gib;
+		snprintf(out, out_size, "%.1f GB", gb);
 	}
 }
 
@@ -381,6 +394,7 @@ static void scan_cache_bin_dir(const char* cache_dir, CacheClassifyGameFn classi
 		}
 
 		out->total_bytes += (uint64_t)st.st_size;
+		out->disk_bytes += file_disk_bytes(&st);
 
 		if (strncmp(ent->d_name, "achievementsets_", 16) == 0) {
 			int cls = classify_game ? classify_game(full_path) : 1;
@@ -410,6 +424,7 @@ static void scan_badges_dir(const char* badges_dir, CacheStats* out) {
 	 */
 	size_t sampled = 0;
 	uint64_t sampled_bytes = 0;
+	uint64_t sampled_disk_bytes = 0;
 	struct dirent* ent;
 	while ((ent = readdir(dir)) != NULL) {
 		if (ent->d_name[0] == '.' || !str_ends_with(ent->d_name, ".png")) {
@@ -423,6 +438,7 @@ static void scan_badges_dir(const char* badges_dir, CacheStats* out) {
 				struct stat st;
 				if (stat(full_path, &st) == 0 && S_ISREG(st.st_mode)) {
 					sampled_bytes += (uint64_t)st.st_size;
+					sampled_disk_bytes += file_disk_bytes(&st);
 					sampled++;
 				}
 			}
@@ -434,8 +450,10 @@ static void scan_badges_dir(const char* badges_dir, CacheStats* out) {
 	if (sampled > 0) {
 		if (out->cached_badges <= sampled) {
 			out->total_bytes += sampled_bytes;
+			out->disk_bytes += sampled_disk_bytes;
 		} else {
 			out->total_bytes += (sampled_bytes * (uint64_t)out->cached_badges) / (uint64_t)sampled;
+			out->disk_bytes += (sampled_disk_bytes * (uint64_t)out->cached_badges) / (uint64_t)sampled;
 		}
 	}
 }

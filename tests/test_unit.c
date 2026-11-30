@@ -366,6 +366,12 @@ static void test_cache_format_size(void) {
 
 	cache_format_size(12ULL * 1024ULL * 1024ULL, buf, sizeof(buf));
 	ASSERT_EQ_STR("12.0 MB", buf);
+
+	cache_format_size(1024ULL * 1024ULL * 1024ULL, buf, sizeof(buf));
+	ASSERT_EQ_STR("1.0 GB", buf);
+
+	cache_format_size((uint64_t)(7.7 * 1024.0 * 1024.0 * 1024.0), buf, sizeof(buf));
+	ASSERT_EQ_STR("7.7 GB", buf);
 }
 
 static bool write_dummy_file(const char* path, size_t size) {
@@ -471,6 +477,7 @@ static void test_cache_collect_stats(void) {
 	uint64_t expected_bytes = (strlen(rec_json) + framing) * 2 +
 	                          (strlen(unrec_json) + framing) + 7 + 200 + 500 + 600;
 	ASSERT_EQ_INT(expected_bytes, stats.total_bytes);
+	ASSERT_TRUE(stats.disk_bytes >= stats.total_bytes);
 
 	unlink(f_rec1);
 	unlink(f_rec2);

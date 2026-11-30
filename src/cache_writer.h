@@ -77,6 +77,7 @@ typedef struct {
 	size_t indexed_roms;
 	size_t cached_badges;
 	uint64_t total_bytes;
+	uint64_t disk_bytes;
 } CacheStats;
 
 /**
@@ -85,7 +86,7 @@ typedef struct {
  */
 typedef int (*CacheClassifyGameFn)(const char* path);
 
-/** Format a byte count as "<N> KB" (< 1 MiB) or "<X.X> MB" (>= 1 MiB). */
+/** Format a byte count as "<N> KB" (< 1 MiB), "<X.X> MB" (< 1 GiB), or "<X.X> GB". */
 void cache_format_size(uint64_t bytes, char* out, size_t out_size);
 
 /** Collect cache counts and total size under <userdata_dir>/.ra. */

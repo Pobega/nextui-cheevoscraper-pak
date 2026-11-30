@@ -1301,20 +1301,24 @@ static int print_cache_info(const SyncOptions* opts) {
 	cache_collect_stats(opts->userdata_dir, classify_achievementsets_file, &stats);
 
 	char size_buf[32];
+	char disk_buf[32];
 	cache_format_size(stats.total_bytes, size_buf, sizeof(size_buf));
+	cache_format_size(stats.disk_bytes, disk_buf, sizeof(disk_buf));
 
 	printf("User: %s\n"
 	       "Recognized Games: %zu\n"
 	       "Unrecognized ROMs: %zu\n"
 	       "Indexed ROMs: %zu\n"
 	       "Cached Badges: %zu\n"
-	       "Cache Size: %s\n",
+	       "Cache Size: %s\n"
+	       "SD Card Space: %s\n",
 	       display_name,
 	       stats.recognized_games,
 	       stats.unrecognized_games,
 	       stats.indexed_roms,
 	       stats.cached_badges,
-	       size_buf);
+	       size_buf,
+	       disk_buf);
 	return 0;
 }
 
